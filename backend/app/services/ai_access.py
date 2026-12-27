@@ -194,7 +194,7 @@ def list_models(provider: str, key: str) -> list[str]:
     try:
         with httpx.Client(timeout=15, follow_redirects=False) as client:
             response = client.get(url, headers=headers)
-            if response.status_code in {401, 403} or (provider == "gemini" and response.status_code == 400):
+            if response.status_code in {400, 401, 403}:
                 raise ValueError(f"{name} did not accept this key.")
             if provider == "openrouter" and response.is_success:
                 response = client.get(f"{base}/models", headers=headers)
