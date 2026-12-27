@@ -2,7 +2,9 @@
 
 Upload a CSV or Excel file, describe what you want to know, and get an interactive dashboard you can edit by chatting.
 
-![A Text2BI dashboard made from sample data](docs/dashboard.png)
+**[Try it online →](https://text2bi.buildbyray.dev)** Create an account and start with the sample data. Demo data is deleted after 7 days, so don't upload anything private.
+
+[![A Text2BI dashboard made from sample data](docs/dashboard.png)](https://text2bi.buildbyray.dev)
 
 ## What it does
 
