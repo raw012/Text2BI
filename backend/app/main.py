@@ -48,7 +48,7 @@ from .security import (
     read_upload,
     router as auth_router,
 )
-from .services import ai_access
+from .services import ai_access, saved
 from .services.cleanup import start_cleanup
 from .services.data_service import execute_query
 from .services.object_storage import persist_file, read_logo
@@ -107,7 +107,6 @@ app.include_router(auth_router)
 private = APIRouter(dependencies=[Depends(current_user)])
 MAX_FILES = 10
 MAX_STORED_BYTES = 1_000_000_000
-SAMPLE = Path(__file__).parent / "samples" / "furniture_sales.csv"
 _slots = BoundedSemaphore(settings.max_parallel_runs)
 start_cleanup()
 
@@ -273,17 +272,28 @@ def _run_generate_background(run_id: str, payload: dict) -> None:
                 payload["business_request"],
                 payload.get("logo_url"),
             )
-            result = dashboard_workflow.invoke(
-                _workflow_input(
-                    dataset,
-                    payload["business_request"],
-                    logo_url=logo_url,
-                    logo_source=logo_source,
-                    brand_identity=brand_identity,
-                    run_id=run_id,
-                ),
-                config={"recursion_limit": 60},
-            )
+            # The suggested request on our sample always gives the same answer, so it is made only once.
+            # People with their own key still see their own AI at work.
+            access = ai_access.current.get()
+            key = saved.sample_key(dataset, payload["business_request"], payload.get("logo_url")) if not access or access.shared else None
+            result = saved.load(key) if key else None
+            if result:
+                result["dashboard"]["dataset_id"] = dataset.id
+                ai_access.note("This is the ready-made example for the sample data. Change the request to have AI build a new one.")
+            else:
+                result = dashboard_workflow.invoke(
+                    _workflow_input(
+                        dataset,
+                        payload["business_request"],
+                        logo_url=logo_url,
+                        logo_source=logo_source,
+                        brand_identity=brand_identity,
+                        run_id=run_id,
+                    ),
+                    config={"recursion_limit": 60},
+                )
+                if key and access and not ai_access.notes.get():
+                    saved.store(key, {name: result[name] for name in ("dashboard", "data_analysis", "business_analysis", "evaluation", "iteration")})
             dashboard, schema = _persist_new_dashboard(
                 db,
                 dataset,
@@ -824,7 +834,7 @@ def connect_curated_tlc(
 @private.post("/datasets/sample", response_model=DatasetResponse)
 async def add_sample_dataset(db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Add the made-up furniture sales data, so people can try the app without a file."""
-    with SAMPLE.open("rb") as content:
+    with saved.SAMPLE.open("rb") as content:
         return await upload_dataset([UploadFile(content, filename="Sample furniture sales.csv")], db, user)
 
 

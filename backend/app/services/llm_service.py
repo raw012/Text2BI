@@ -3,7 +3,7 @@ import logging
 import time
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeVar, get_origin
 
 from pydantic import BaseModel
 
@@ -112,9 +112,17 @@ def _parse(text: str | None, output_model: type[T]) -> T | None:
     # Validation catches unsafe output; the deterministic fallbacks then keep the workflow available.
     try:
         parsed = _extract_json(text) if text else None
-        return output_model.model_validate(parsed) if parsed else None
+        if parsed:
+            # Empty lists are left out of what we send, so a model may leave them out as well.
+            for name, field in output_model.model_fields.items():
+                if field.is_required() and get_origin(field.annotation) is list:
+                    parsed.setdefault(name, [])
+            return output_model.model_validate(parsed)
     except Exception:
-        return None
+        pass
+    if text:
+        note("One AI answer could not be used, so fixed rules finished that step.")
+    return None
 
 
 def qwen_structured(

@@ -354,6 +354,7 @@ function AnalysisStudio() {
                 disabled={loading !== null}
                 placeholder={"Company: Mercedes-Benz\nCreate an executive HR dashboard showing headcount, average age, tenure, department composition, and employee status."}
               />
+              <p className="token-tip">Put everything you need in one request, and remove columns you won't use before uploading. Both save AI tokens.</p>
               <button
                 className="generate-button"
                 onClick={generate}

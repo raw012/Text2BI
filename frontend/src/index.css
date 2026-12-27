@@ -543,3 +543,4 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .ai-settings .sign-in-error { color: #b42318; }
 .sample-link { margin: 12px 0; padding: 0; font-size: 14px; color: #2563eb; background: none; border: 0; text-decoration: underline; cursor: pointer; }
 .ai-note { margin: 0; padding: 12px 32px; font-size: 14px; color: #1e3a8a; background: #eff6ff; border-bottom: 1px solid #bfdbfe; }
+.token-tip { margin: 10px 0 14px; font-size: 13px; line-height: 1.5; color: #64748b; }

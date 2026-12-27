@@ -39,6 +39,16 @@ class AiUsage(Base):
     tokens: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class SavedResult(Base):
+    """An AI result kept for reuse: one data source's analysis, or the dashboard for our own sample data."""
+    __tablename__ = "saved_results"
+
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    dataset_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
 

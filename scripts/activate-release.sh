@@ -48,7 +48,9 @@ echo $! > "$root/app.pid"
 START
 chmod 700 "$root/start.sh"
 
-[[ -x "$root/venv/bin/python" ]] || python3 -m venv "$root/venv"
+if ! "$root/venv/bin/python" -m pip --version > /dev/null 2>&1; then
+  python3 -m venv --clear "$root/venv" || { echo "Python can't create an environment with pip here. Install python3-venv, or add pip to $root/venv." >&2; exit 1; }
+fi
 "$root/venv/bin/python" -m pip install --quiet --no-cache-dir --disable-pip-version-check -r "$dir/backend/requirements.txt"
 
 stop_app() {

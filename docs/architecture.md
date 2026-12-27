@@ -164,7 +164,7 @@ Every agent follows the same rules:
 The LLM never writes dashboard HTML. The intermediate contract is always:
 
 ```text
-LLM reasoning → DashboardSchema JSON → query execution → React/ECharts or HTML renderer
+LLM reasoning → DesignChanges JSON → checked and applied to DashboardSchema → query execution → React/ECharts or HTML renderer
 ```
 
 ## Typed contracts
