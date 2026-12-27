@@ -13,17 +13,20 @@ from ..agent_tools.dashboard import (
     normalize_layout,
     render_dashboard,
 )
+from ..agent_tools.edits import apply_design_changes, simple_edit
 from ..agent_tools.kpi import calculate_kpis
 from ..config import settings
 from ..schemas import (
     BusinessAnalysisSpec,
     DashboardSchema,
     DataAnalysisSpec,
+    DesignChanges,
     EvaluationResult,
     KPIResultSet,
     RenderArtifact,
     VisualReview,
 )
+from ..services import saved
 from ..services.data_service import read_dataset_tables
 from ..services.llm_service import qwen_structured, qwen_vision_structured
 from ..services.visual_service import capture_dashboard_html
@@ -50,6 +53,7 @@ class WorkflowState(TypedDict, total=False):
     evaluation: dict[str, Any]
     iteration: int
     route_hint: str
+    simple_edit: bool
 
 
 def request_router(state: WorkflowState) -> dict[str, Any]:
@@ -63,6 +67,12 @@ def request_router(state: WorkflowState) -> dict[str, Any]:
     )
     if not state.get("current_dashboard"):
         return {"route_hint": "data"}
+    if state.get("user_feedback") and state.get("data_analysis") and simple_edit(
+        DashboardSchema.model_validate(state["current_dashboard"]),
+        state["user_feedback"] or "",
+        DataAnalysisSpec.model_validate(state["data_analysis"]),
+    ):
+        return {"route_hint": "design", "dashboard": state["current_dashboard"], "iteration": 0, "simple_edit": True}
     feedback = (state.get("user_feedback") or "").lower()
     if any(
         token in feedback
@@ -108,6 +118,11 @@ def route_request(state: WorkflowState) -> str:
     return state["route_hint"]
 
 
+def _ask_ai(state: WorkflowState, *args):
+    """Ask the AI, except while finishing an edit that needs none."""
+    return None if state.get("simple_edit") else qwen_structured(*args)
+
+
 def data_analyst(state: WorkflowState) -> dict[str, Any]:
     iteration = state.get("iteration", 0)
     update_workflow_run(
@@ -120,19 +135,27 @@ def data_analyst(state: WorkflowState) -> dict[str, Any]:
     )
     tables = read_dataset_tables(state["dataset_file_path"])
     deterministic = analyze_dataset(tables, state["profile"])
-    enriched = qwen_structured(
+    # The first analysis depends only on the data, so later dashboards on the same data reuse it.
+    key = saved.analysis_key(state["dataset_id"], state["dataset_file_path"])
+    first = not state.get("evaluation") and not state.get("user_feedback")
+    if first and (kept := saved.load(key)):
+        return {"data_analysis": kept}
+    enriched = _ask_ai(
+        state,
         "data_analysis",
         "Review and enrich the deterministic dataset analysis. Preserve every calculated fact.",
         {
             "profile": state["profile"],
             "deterministic_analysis": deterministic.model_dump(mode="json"),
-            "user_request": state["business_request"],
+            "user_request": None if first else state["business_request"],
             "evaluation_feedback": state.get("evaluation"),
             "user_feedback": state.get("user_feedback"),
         },
         DataAnalysisSpec,
     )
     spec = validate_data_analysis(enriched or deterministic, state["profile"])
+    if first and enriched:
+        saved.store(key, spec.model_dump(mode="json"), state["dataset_id"])
     return {"data_analysis": spec.model_dump(mode="json")}
 
 
@@ -148,7 +171,8 @@ def business_analyst(state: WorkflowState) -> dict[str, Any]:
     )
     data = DataAnalysisSpec.model_validate(state["data_analysis"])
     fallback = build_business_fallback(state["business_request"], data)
-    planned = qwen_structured(
+    planned = _ask_ai(
+        state,
         "business_analysis",
         "Translate the request into supported KPI definitions and business questions.",
         {
@@ -216,6 +240,24 @@ def _candidate_is_data_safe(
     )
 
 
+def _design_view(dashboard: DashboardSchema) -> dict[str, Any]:
+    """What the designer needs to know about the current dashboard."""
+    return {
+        "title": dashboard.title,
+        "description": dashboard.description,
+        "theme": dashboard.theme,
+        "filters": [item.field for item in dashboard.filters],
+        "components": [
+            {
+                "id": item.id, "type": item.type, "title": item.title, "metric_id": item.metric_id,
+                "table_id": item.query.table_id, "group_by": item.query.group_by, "metric": item.query.metric,
+                "aggregation": item.query.aggregation, "limit": item.query.limit if item.type != "kpi" else None,
+            }
+            for item in dashboard.components
+        ],
+    }
+
+
 def bi_designer(state: WorkflowState) -> dict[str, Any]:
     iteration = state.get("iteration", 0)
     update_workflow_run(
@@ -255,7 +297,7 @@ def bi_designer(state: WorkflowState) -> dict[str, Any]:
             for component in existing.components
             if component.type == "kpi" and component.metric_id
         }
-        if not required_kpis.issubset(represented_kpis):
+        if not state.get("simple_edit") and not required_kpis.issubset(represented_kpis):
             fallback = build_dashboard_fallback(
                 dataset_id=state["dataset_id"],
                 request=state["business_request"],
@@ -268,7 +310,9 @@ def bi_designer(state: WorkflowState) -> dict[str, Any]:
                 logo_source=state.get("logo_source"),
                 revision=existing.revision + 1,
             )
-        elif state.get("user_feedback"):
+        elif state.get("simple_edit") and not iteration:
+            fallback = simple_edit(existing, state["user_feedback"] or "", data) or existing
+        elif state.get("user_feedback") and not state.get("simple_edit"):
             fallback = apply_user_instruction(existing, state["user_feedback"] or "", data)
         else:
             fallback = apply_evaluation_refinement(
@@ -290,21 +334,32 @@ def bi_designer(state: WorkflowState) -> dict[str, Any]:
             logo_source=state.get("logo_source"),
         )
 
-    designed = qwen_structured(
+    designed = _ask_ai(
+        state,
         "bi_design",
-        "Design or refine only the affected dashboard components. Return DashboardSchema, never HTML.",
+        "Improve the current dashboard for the request. Return only the changes as DesignChanges, never HTML.",
         {
             "request": state["business_request"],
             "user_feedback": state.get("user_feedback"),
-            "data_analysis": data.model_dump(mode="json"),
+            # The KPIs below already hold the metrics and their formulas, so they are not sent twice.
+            "columns": [
+                {"name": column.name, "table_id": column.table_id, "type": column.semantic_type, "unique_count": column.unique_count}
+                for column in data.semantic_columns
+            ],
+            "quality_issues": [issue.description for issue in data.quality_report],
             "business_analysis": business.model_dump(mode="json"),
-            "kpi_results": kpi_results.model_dump(mode="json"),
-            "current_dashboard": fallback.model_dump(mode="json"),
+            "kpi_results": [result.model_dump(mode="json", exclude={"evidence"}) for result in kpi_results.results],
+            "current_dashboard": _design_view(fallback),
             "evaluation_feedback": state.get("evaluation"),
         },
-        DashboardSchema,
+        DesignChanges,
     )
-    candidate = designed if designed and _candidate_is_data_safe(designed, data, business) else fallback
+    candidate = fallback
+    if designed:
+        required = {kpi.id for kpi in business.kpis[: min(4, len(business.kpis))]}
+        changed = apply_design_changes(fallback, designed, data, required)
+        if _candidate_is_data_safe(changed, data, business):
+            candidate = changed
     candidate.dataset_id = state["dataset_id"]
     candidate.logo_url = state.get("logo_url") or candidate.logo_url
     candidate.logo_source = state.get("logo_source") or candidate.logo_source
@@ -400,7 +455,8 @@ def bi_evaluator(state: WorkflowState) -> dict[str, Any]:
     )
     with ThreadPoolExecutor(max_workers=2) as executor:
         qwen_future = executor.submit(
-            qwen_structured,
+            _ask_ai,
+            state,
             "bi_evaluation",
             "Review requirement alignment only. Do not redesign and do not override deterministic data checks.",
             {

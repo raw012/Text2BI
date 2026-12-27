@@ -79,6 +79,14 @@ SHARED_DAILY_TOKENS=0
 
 Any service with an OpenAI-compatible address works. Leave `QWEN_VL_MODEL` empty if the service can't read images. `SHARED_DAILY_TOKENS` is the most tokens all visitors together may use in a day (UTC); 0 means no limit. When it is reached, fixed rules build dashboards until the next day, and people's own keys keep working.
 
+The app keeps AI use low:
+
+- Only column names, types and summary figures are sent, never whole tables. Python calculates every number.
+- The analysis of a data source is reused until the data is replaced.
+- Clear edits, such as "make the region chart a pie chart", are applied without AI.
+- The AI returns only the changes to a dashboard, and each one is checked before use.
+- The suggested request on the sample data is built once and reused, unless you use your own key.
+
 Keep the file at `AI_KEY_FILE` (default `backend/data/ai-key.secret`) private and back it up: without it, saved keys can't be read.
 
 ## Checks

@@ -13,7 +13,8 @@ description: >-
 - LangGraph node: `bi_designer`
 - Input: `DataAnalysisSpec`, `BusinessAnalysisSpec`, deterministic
   `KPIResultSet`, user preferences, and optional prior `DashboardSchema`.
-- Output: `DashboardSchema` JSON only.
+- Output: `DesignChanges` JSON only: the parts that should differ from
+  `current_dashboard`. Leave out everything that stays the same.
 - Every query and filter is table-qualified. KPI cards use calculated values
   and evidence; charts use safe query specifications.
 - The designer may change layout, theme, chart choice, filters, and logo
@@ -27,8 +28,8 @@ The BI Designer Agent transforms business requirements into
 professional dashboard experiences.
 
 
-The output should be a Dashboard JSON Schema,
-not static HTML.
+The output is a short list of changes to the current dashboard,
+not a whole dashboard and not HTML.
 
 
 ---
@@ -254,18 +255,14 @@ Never:
 # Output
 
 
-Generate:
+Return `DesignChanges`:
 
 
-DashboardSchema
+- `change`: existing components by `id`; include only the fields to alter
+- `add` and `order`: new charts, and component ids in display order
+- `theme`: `primary`, `accent`, `background`, `surface`, `text` as #RRGGBB
+- `add_filters` and `remove_filters`
 
 
-Including:
-
-
-- theme
-- layout
-- components
-- charts
-- filters
-- interactions
+If the current dashboard already answers the request, return its `title`
+and nothing else.

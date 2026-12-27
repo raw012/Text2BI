@@ -7,7 +7,7 @@ from threading import Thread
 
 from ..config import settings
 from ..database import SessionLocal
-from ..models import AiUsage, Dashboard, DashboardMessage, DashboardRun, Dataset, DatasetVersion
+from ..models import AiUsage, Dashboard, DashboardMessage, DashboardRun, Dataset, DatasetVersion, SavedResult
 
 log = logging.getLogger("text2bi")
 
@@ -21,7 +21,8 @@ def delete_old_data() -> int:
         boards = [row.id for row in db.query(Dashboard.id).filter(Dashboard.dataset_id.in_(datasets))]
         for model, column, ids in ((DashboardMessage, DashboardMessage.dashboard_id, boards),
                                    (DashboardRun, DashboardRun.dashboard_id, boards), (Dashboard, Dashboard.id, boards),
-                                   (DatasetVersion, DatasetVersion.dataset_id, datasets), (Dataset, Dataset.id, datasets)):
+                                   (DatasetVersion, DatasetVersion.dataset_id, datasets),
+                                   (SavedResult, SavedResult.dataset_id, datasets), (Dataset, Dataset.id, datasets)):
             db.query(model).filter(column.in_(ids)).delete(synchronize_session=False)
         db.query(AiUsage).filter(AiUsage.day < (now - timedelta(days=60)).date().isoformat()).delete()
         db.commit()

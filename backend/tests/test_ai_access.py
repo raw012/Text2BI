@@ -17,14 +17,15 @@ from app import security
 from app.config import settings
 from app.database import SessionLocal
 from app.models import AiKey, AiUsage, Dataset, User
-from app.services import ai_access, brand_service, cleanup
+from app.schemas import DashboardSchema
+from app.services import ai_access, brand_service, cleanup, llm_service
 
 OWN, SHARED = "sk-own-key-0123456789", "sk-shared-key-0123456789"
 
 
 class Service(BaseHTTPRequestHandler):
     """Stands in for an AI service."""
-    calls, status = [], 200
+    calls, status, busy = [], 200, []
 
     def do_GET(self):
         ok = OWN in str(self.headers)
@@ -33,16 +34,20 @@ class Service(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
         Service.calls.append(self.headers["Authorization"])
+        if Service.busy:
+            return self.reply(429, {"error": {"message": "busy"}}, Service.busy.pop(0))
         if Service.status != 200:
             return self.reply(Service.status, {"error": {"message": f"rejected {self.headers['Authorization']}"}})
         self.reply(200, {"id": "1", "object": "chat.completion", "created": 1, "model": "m",
                          "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "{}"}}],
                          "usage": {"prompt_tokens": 60, "completion_tokens": 40, "total_tokens": 100}})
 
-    def reply(self, status, body):
+    def reply(self, status, body, retry_after=None):
         data = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("content-type", "application/json")
+        if retry_after:
+            self.send_header("retry-after", retry_after)
         self.send_header("content-length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -145,6 +150,20 @@ class AiAccessTest(unittest.TestCase):
         res = client.post("/ai_settings/models", json={"provider": "openai", "key": "sk-wrong-key-123"})
         self.assertEqual(res.status_code, 400)
         self.assertNotIn("sk-wrong", res.text)
+
+    def test_a_short_limit_is_waited_out_but_a_daily_one_is_not(self):
+        access = ai_access.AiAccess(self.url, "m", None, OWN)
+        for busy, answers, waits in ((["7"], True, [8.0]), (["900"], False, []), (["7", "7", "7"], False, [8.0, 8.0])):
+            Service.busy = list(busy)
+            with mock.patch.object(llm_service, "usable", return_value=access), mock.patch.object(llm_service.time, "sleep") as sleep:
+                self.assertEqual(llm_service._ask([("human", "hi")]) is not None, answers, busy)
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], waits)
+            Service.busy = []
+
+    def test_smaller_requests_keep_real_values(self):
+        sent = json.loads(llm_service._compact({"a": None, "b": [], "zero": 0, "no": False, "rows": [{"x": "", "y": 1}]}))
+        self.assertEqual(sent, {"zero": 0, "no": False, "rows": [{"y": 1}]})
+        self.assertIn("title", json.loads(llm_service._schema(DashboardSchema))["properties"])
 
     def test_model_list_and_bad_choices(self):
         client = self.client("choices")

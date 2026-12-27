@@ -280,6 +280,45 @@ class DashboardSchema(BaseModel):
     critic_notes: list[str] = Field(default_factory=list)
 
 
+class ComponentChange(BaseModel):
+    id: str
+    remove: bool = False
+    type: Literal["bar", "line", "pie", "area", "table"] | None = None
+    title: str | None = None
+    subtitle: str | None = None
+    group_by: str | None = None
+    metric: str | None = None
+    aggregation: Aggregation | None = None
+    limit: int | None = Field(default=None, ge=1, le=50)
+
+
+class NewChart(BaseModel):
+    type: Literal["bar", "line", "pie", "area", "table"]
+    title: str
+    table_id: str
+    group_by: str
+    metric: str
+    aggregation: Aggregation
+    limit: int | None = Field(default=None, ge=1, le=50)
+
+
+class NewFilter(BaseModel):
+    table_id: str
+    field: str
+
+
+class DesignChanges(BaseModel):
+    """Only what should differ from the current dashboard."""
+    title: str | None = None
+    description: str | None = None
+    theme: dict[str, str] = Field(default_factory=dict)
+    change: list[ComponentChange] = Field(default_factory=list)
+    add: list[NewChart] = Field(default_factory=list)
+    order: list[str] = Field(default_factory=list)
+    add_filters: list[NewFilter] = Field(default_factory=list)
+    remove_filters: list[str] = Field(default_factory=list)
+
+
 class RenderArtifact(BaseModel):
     html: str
     component_data: dict[str, dict[str, Any]]
