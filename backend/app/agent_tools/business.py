@@ -180,6 +180,34 @@ def build_business_fallback(request: str, data: DataAnalysisSpec) -> BusinessAna
     )
 
 
+def aggregate_name(field: str, aggregation: str) -> str:
+    """A name that says exactly what a simple calculation gives."""
+    label = field.replace("_", " ").strip()
+    return {
+        "sum": label, "avg": f"Average {label}", "count": "Record Count", "min": f"Lowest {label}",
+        "max": f"Highest {label}", "distinct_count": f"Distinct {label}",
+    }[aggregation]
+
+
+def _name_and_merge(kpis: list[KPIDefinition], several_tables: bool) -> list[KPIDefinition]:
+    """Name simple KPIs after their formula, not after what the AI called them, and keep each one once."""
+    kept: dict[str, KPIDefinition] = {}
+    for kpi in kpis:
+        formula = kpi.formula
+        if formula and formula.kind == "aggregate" and not formula.numerator.filters:
+            part = formula.numerator
+            name = aggregate_name(part.field, part.aggregation)
+            if several_tables:
+                name = f"{part.table_id}: {name}"
+            if kpi.name.lower() != name.lower():
+                kpi.name, kpi.business_meaning = name, f"{name} in {part.table_id}"
+            signature = f"{part.table_id}|{'' if part.aggregation == 'count' else part.field}|{part.aggregation}"
+        else:
+            signature = formula.model_dump_json() if formula else kpi.id
+        kept.setdefault(signature, kpi)
+    return list(kept.values())
+
+
 def validate_business_analysis(
     spec: BusinessAnalysisSpec,
     data: DataAnalysisSpec,
@@ -238,7 +266,7 @@ def validate_business_analysis(
             and kpi.formula.comparison in required
             and kpi.formula.comparison not in existing
         ]
-        spec.kpis = (additions + spec.kpis)[:6]
+        spec.kpis = _name_and_merge(additions + spec.kpis, len(data.table_ids) > 1)[:6]
     else:
         # A stable executive dashboard should start with the strongest aggregate
         # KPIs supported by the data. LLM-proposed ratios must not displace them.
@@ -248,7 +276,7 @@ def validate_business_analysis(
             if kpi.formula and kpi.formula.kind == "aggregate"
         ]
         existing = {kpi.id for kpi in core}
-        spec.kpis = (core + [kpi for kpi in spec.kpis if kpi.id not in existing])[:6]
+        spec.kpis = _name_and_merge(core + [kpi for kpi in spec.kpis if kpi.id not in existing], len(data.table_ids) > 1)[:6]
         spec.comparison_requirements = [
             item
             for item in spec.comparison_requirements

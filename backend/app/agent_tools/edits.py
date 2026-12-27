@@ -5,6 +5,7 @@ import re
 from pydantic import ValidationError
 
 from ..schemas import ComponentSchema, DashboardSchema, DataAnalysisSpec, DesignChanges, FilterSchema, LayoutSchema, QuerySchema
+from .business import aggregate_name
 from .dashboard import _slug, _theme, normalize_layout
 
 TYPES = {"bar": "bar", "column": "bar", "line": "line", "pie": "pie", "area": "area",
@@ -84,6 +85,25 @@ def simple_edit(dashboard: DashboardSchema, instruction: str, data: DataAnalysis
     return normalize_layout(result)
 
 
+def _words(text: str) -> set[str]:
+    return {word.removesuffix("s") for word in re.findall(r"\w+", text.lower())}
+
+
+def _true_title(title: str, query: QuerySchema, data: DataAnalysisSpec) -> str:
+    """Keep the AI's title unless it names data the chart doesn't show."""
+    shown = _words(f"{query.group_by} {query.metric}")
+    other = [_words(item.name) - shown for item in data.semantic_columns
+             if item.table_id == query.table_id and item.name not in {query.group_by, query.metric}]
+    said = _words(title)
+    if any(words and words <= said for words in other) or said & {"stacked", "per", "ratio", "rate"}:
+        return f"{aggregate_name(query.metric, query.aggregation)} by {query.group_by}"
+    return title[:120]
+
+
+def _signature(item: ComponentSchema) -> tuple:
+    return item.query.table_id, item.query.group_by, item.query.metric, item.query.aggregation
+
+
 def apply_design_changes(
     dashboard: DashboardSchema, changes: DesignChanges, data: DataAnalysisSpec, required_kpis: set[str],
 ) -> DashboardSchema:
@@ -103,10 +123,10 @@ def apply_design_changes(
             if not (item.type == "kpi" and item.metric_id in required_kpis) and len(result.components) > 1 and item in result.components:
                 result.components.remove(item)
             continue
-        item.title = (change.title or item.title)[:120]
-        item.subtitle = (change.subtitle or item.subtitle or "")[:200] or None
         if item.type == "kpi":
-            continue  # KPI values come from checked formulas
+            continue  # KPI names and values come from checked formulas
+        before = _signature(item)
+        item.subtitle = (change.subtitle or item.subtitle or "")[:200] or None
         if change.type and _type_fits(item, change.type, data):
             item.type = change.type
         if change.group_by and (item.query.table_id, change.group_by) in fields:
@@ -117,6 +137,8 @@ def apply_design_changes(
             item.query.aggregation, item.metric_id, item.formula = change.aggregation, None, None
         if change.limit:
             item.query.limit = change.limit
+        if change.title or _signature(item) != before:
+            item.title = _true_title(change.title or item.title, item.query, data)
     for index, chart in enumerate(changes.add[:4]):
         if not {(chart.table_id, chart.metric), (chart.table_id, chart.group_by)} <= fields:
             continue
@@ -128,6 +150,9 @@ def apply_design_changes(
                 layout=LayoutSchema(x=0, y=0, w=4, h=5))
         except ValidationError:
             continue
+        if _signature(new) in {_signature(item) for item in result.components if item.type != "kpi"}:
+            continue
+        new.title = _true_title(new.title, new.query, data)
         new.type = chart.type if _type_fits(new, chart.type, data) else "bar"
         result.components.append(new)
     result.filters = [item for item in result.filters if item.field not in changes.remove_filters]

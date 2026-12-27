@@ -153,7 +153,7 @@ class AiAccessTest(unittest.TestCase):
 
     def test_a_short_limit_is_waited_out_but_a_daily_one_is_not(self):
         access = ai_access.AiAccess(self.url, "m", None, OWN)
-        for busy, answers, waits in ((["7"], True, [8.0]), (["900"], False, []), (["7", "7", "7"], False, [8.0, 8.0])):
+        for busy, answers, waits in ((["7"], True, [8.0]), (["900"], False, []), (["7", "7", "7"], True, [8.0] * 3), (["60"] * 4, False, [61.0] * 2)):
             Service.busy = list(busy)
             with mock.patch.object(llm_service, "usable", return_value=access), mock.patch.object(llm_service.time, "sleep") as sleep:
                 self.assertEqual(llm_service._ask([("human", "hi")]) is not None, answers, busy)
