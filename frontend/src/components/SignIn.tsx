@@ -10,8 +10,10 @@ export function SignIn({ children }: { children: ReactNode }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [keepDays, setKeepDays] = useState<number | null>(null);
 
   useEffect(() => {
+    api.config().then((config) => setKeepDays(config.keep_days)).catch(() => undefined);
     api.me().then(() => setState("in")).catch(() => setState("out"));
     const signedOut = () => setState("out");
     window.addEventListener(SIGNED_OUT, signedOut);
@@ -42,6 +44,7 @@ export function SignIn({ children }: { children: ReactNode }) {
         <strong>Text2BI</strong>
         <h1>{joining ? "Create your account" : "Sign in"}</h1>
         <p>Your data and dashboards are visible only to your account.</p>
+        {keepDays && <p>This is an online demo. Uploaded data is deleted after {keepDays} days, so don't upload anything private.</p>}
         <label>Email<input type="email" required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
         <label>Password<input type="password" required minLength={joining ? 10 : undefined} maxLength={256} autoComplete={joining ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
         {joining && <small>Use at least 10 characters.</small>}

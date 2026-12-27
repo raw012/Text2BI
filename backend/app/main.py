@@ -1,11 +1,13 @@
 import logging
 from pathlib import Path
-from threading import Thread
+from threading import BoundedSemaphore, Thread
 from uuid import uuid4
 
 import pandas as pd
 from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from fastapi.responses import Response
 from sqlalchemy import MetaData, Table, create_engine as create_source_engine, inspect, select, text
 from sqlalchemy.engine import URL, make_url
@@ -15,7 +17,7 @@ from .agent_tools.dashboard import prepare_dashboard_for_display, render_dashboa
 from .agents.workflow import dashboard_workflow
 from .config import settings
 from .database import Base, SessionLocal, database_url, engine, get_db
-from .models import Dashboard, DashboardMessage, DashboardRun, Dataset, DatasetVersion, LiveConnection, User
+from .models import Dashboard, DashboardMessage, DashboardRun, AiKey, Dataset, DatasetVersion, LiveConnection, User
 from .schemas import (
     ChatRefinementRequest,
     ChatRefinementResponse,
@@ -31,18 +33,23 @@ from .schemas import (
     QuerySchema,
 )
 from .security import (
+    PAGE_POLICY,
     ai_runs,
     allowed_origins,
     check_source_url,
+    check_workbook,
     clean_image,
     connections,
     current_user,
     guard_requests,
+    key_checks,
     own_logo,
     owned,
     read_upload,
     router as auth_router,
 )
+from .services import ai_access
+from .services.cleanup import start_cleanup
 from .services.data_service import execute_query
 from .services.object_storage import persist_file, read_logo
 from .services.live_database import (
@@ -92,13 +99,37 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins(),
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type"],
 )
 app.include_router(auth_router)
 # Every route on this router needs a signed-in account.
 private = APIRouter(dependencies=[Depends(current_user)])
 MAX_FILES = 10
+MAX_STORED_BYTES = 1_000_000_000
+SAMPLE = Path(__file__).parent / "samples" / "furniture_sales.csv"
+_slots = BoundedSemaphore(settings.max_parallel_runs)
+start_cleanup()
+
+
+def _in_slot(owner_id: int, run, *args) -> None:
+    """Run a workflow when a slot is free, with this account's AI access."""
+    with _slots, ai_access.ai_for(owner_id):
+        run(*args)
+
+
+def _not_in_demo() -> None:
+    if settings.hosted_demo:
+        raise HTTPException(403, "Database connections are turned off in the online demo. Run Text2BI yourself to use them.")
+
+
+def _check_room(db: Session, user: User) -> None:
+    if not settings.hosted_demo:
+        return
+    if db.query(Dataset).filter(Dataset.owner_id == user.id).count() >= settings.demo_max_datasets:
+        raise HTTPException(400, f"The online demo keeps up to {settings.demo_max_datasets} data sources for each account.")
+    if sum(path.stat().st_size for path in settings.upload_dir.iterdir() if path.is_file()) > MAX_STORED_BYTES:
+        raise HTTPException(503, "The online demo is full right now. Please try again tomorrow.")
 
 
 def _refuse(exc: Exception, action: str) -> HTTPException:
@@ -270,6 +301,7 @@ def _run_generate_background(run_id: str, payload: dict) -> None:
             result={
                 "dashboard_id": dashboard.id,
                 "dashboard": schema.model_dump(mode="json"),
+                "ai_note": " ".join(ai_access.notes.get() or []) or None,
             },
         )
     except Exception as exc:
@@ -341,6 +373,7 @@ def _run_chat_background(run_id: str, dashboard_id: int, message: str) -> None:
                 "dashboard_id": dashboard_id,
                 "message": assistant_message,
                 "dashboard": schema.model_dump(mode="json"),
+                "ai_note": " ".join(ai_access.notes.get() or []) or None,
             },
         )
     except Exception as exc:
@@ -350,7 +383,60 @@ def _run_chat_background(run_id: str, dashboard_id: int, message: str) -> None:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "mode": "qwen" if settings.qwen_api_key else "heuristic"}
+    return {"status": "ok"}
+
+
+@app.get("/config")
+def public_config():
+    return {"hosted_demo": settings.hosted_demo, "keep_days": settings.demo_keep_days if settings.hosted_demo else None}
+
+
+class AiKeyCheck(BaseModel):
+    provider: str = Field(max_length=40)
+    key: str = Field(max_length=400)
+
+
+class AiKeyChoice(AiKeyCheck):
+    model: str = Field(max_length=120)
+
+
+def _ai_settings(db: Session, user: User) -> dict:
+    record = db.get(AiKey, user.id)
+    return {
+        "providers": [{"id": key, "name": value[0]} for key, value in ai_access.PROVIDERS.items()],
+        "own": {"provider": record.provider, "model": record.model} if record else None,
+        "shared_available": ai_access.shared_ready(db),
+    }
+
+
+@private.get("/ai_settings")
+def ai_settings(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return _ai_settings(db, user)
+
+
+@private.post("/ai_settings/models")
+def ai_models(payload: AiKeyCheck, user: User = Depends(current_user)):
+    key_checks.use(str(user.id))
+    try:
+        return {"models": ai_access.list_models(payload.provider, payload.key.strip())}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@private.put("/ai_settings")
+def save_ai_key(payload: AiKeyChoice, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        ai_access.save_key(db, user.id, payload.provider, payload.key.strip(), payload.model.strip())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return _ai_settings(db, user)
+
+
+@private.delete("/ai_settings")
+def remove_ai_key(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    db.query(AiKey).filter(AiKey.user_id == user.id).delete()
+    db.commit()
+    return _ai_settings(db, user)
 
 
 @private.get("/live_connections")
@@ -364,6 +450,7 @@ def list_live_connections(db: Session = Depends(get_db), user: User = Depends(cu
 def create_live_connection(payload: LiveConnectionRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     if not settings.live_connection_secret_prefix:
         raise HTTPException(503, "Live connection secret storage is not configured.")
+    _not_in_demo()
     connections.use(str(user.id))
     try:
         validate_url(payload.database_url)
@@ -407,7 +494,8 @@ def ask_live_connection(
 ):
     record = owned(db, LiveConnection, connection_id, user, "Live connection")
     try:
-        return ask_live(record.secret_arn, record.allowed_tables, payload.question)
+        with ai_access.ai_for(user.id):
+            return ask_live(record.secret_arn, record.allowed_tables, payload.question)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except Exception:
@@ -540,6 +628,7 @@ async def upload_dataset(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
+    _check_room(db, user)
     if not files:
         raise HTTPException(400, "Upload at least one CSV or Excel file.")
     if len(files) > MAX_FILES:
@@ -552,6 +641,7 @@ async def upload_dataset(
             if suffix not in {".csv", ".xlsx", ".xls"}:
                 raise ValueError(f"{file.filename}: only CSV and Excel files are supported.")
             content = await read_upload(file, settings.max_upload_mb)
+            check_workbook(content)
             path = settings.upload_dir / f"{uuid4().hex}{suffix}"
             path.write_bytes(content)
             entries.extend(
@@ -624,6 +714,7 @@ async def upload_dataset(
 @private.post("/connect_database", response_model=DatasetResponse)
 def connect_database(payload: DatabaseImportRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Import a governed snapshot from one database table without storing credentials."""
+    _not_in_demo()
     connections.use(str(user.id))
     try:
         parsed = check_source_url(payload.database_url)
@@ -730,6 +821,13 @@ def connect_curated_tlc(
     return _import_table(payload, url, db, user)
 
 
+@private.post("/datasets/sample", response_model=DatasetResponse)
+async def add_sample_dataset(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Add the made-up furniture sales data, so people can try the app without a file."""
+    with SAMPLE.open("rb") as content:
+        return await upload_dataset([UploadFile(content, filename="Sample furniture sales.csv")], db, user)
+
+
 @private.post("/datasets/{dataset_id}/replace", response_model=DatasetResponse)
 async def replace_dataset(
     dataset_id: int,
@@ -751,6 +849,7 @@ async def replace_dataset(
             if suffix not in {".csv", ".xlsx", ".xls"}:
                 raise ValueError(f"{file.filename}: only CSV and Excel files are supported.")
             content = await read_upload(file, settings.max_upload_mb)
+            check_workbook(content)
             path = settings.upload_dir / f"{uuid4().hex}{suffix}"
             path.write_bytes(content)
             entries.extend(discover_file_tables(path, file.filename or path.name, used_ids))
@@ -822,17 +921,18 @@ def generate_dashboard(payload: GenerateDashboardRequest, db: Session = Depends(
     dataset = owned(db, Dataset, payload.dataset_id, user, "Dataset")
     logo = _checked_logo(payload.logo_url)
     ai_runs.use(str(user.id))
-    logo_url, brand_identity, logo_source = _brand_context(payload.business_request, logo)
-    result = dashboard_workflow.invoke(
-        _workflow_input(
-            dataset,
-            payload.business_request,
-            logo_url=logo_url,
-            logo_source=logo_source,
-            brand_identity=brand_identity,
-        ),
-        config={"recursion_limit": 60},
-    )
+    with _slots, ai_access.ai_for(user.id):
+        logo_url, brand_identity, logo_source = _brand_context(payload.business_request, logo)
+        result = dashboard_workflow.invoke(
+            _workflow_input(
+                dataset,
+                payload.business_request,
+                logo_url=logo_url,
+                logo_source=logo_source,
+                brand_identity=brand_identity,
+            ),
+            config={"recursion_limit": 60},
+        )
     dashboard, schema = _persist_new_dashboard(
         db,
         dataset,
@@ -849,8 +949,8 @@ def start_generate_workflow(payload: GenerateDashboardRequest, db: Session = Dep
     ai_runs.use(str(user.id))
     run = create_workflow_run("generate", user.id)
     Thread(
-        target=_run_generate_background,
-        args=(run["run_id"], payload.model_dump(mode="json")),
+        target=_in_slot,
+        args=(user.id, _run_generate_background, run["run_id"], payload.model_dump(mode="json")),
         daemon=True,
     ).start()
     return run
@@ -867,8 +967,8 @@ def start_chat_workflow(
     ai_runs.use(str(user.id))
     run = create_workflow_run("refine", user.id)
     Thread(
-        target=_run_chat_background,
-        args=(run["run_id"], dashboard_id, payload.message),
+        target=_in_slot,
+        args=(user.id, _run_chat_background, run["run_id"], dashboard_id, payload.message),
         daemon=True,
     ).start()
     return run
@@ -944,18 +1044,19 @@ def refine_with_chat(
     if not dataset or not run:
         raise HTTPException(409, "Dashboard workflow context is unavailable.")
     current = DashboardSchema.model_validate(record.schema)
-    result = dashboard_workflow.invoke(
-        _workflow_input(
-            dataset,
-            record.business_request,
-            current_dashboard=current.model_dump(mode="json"),
-            data_analysis=run.data_analysis,
-            business_analysis=run.business_analysis,
-            feedback=payload.message,
-            logo_url=current.logo_url,
-        ),
-        config={"recursion_limit": 60},
-    )
+    with _slots, ai_access.ai_for(user.id):
+        result = dashboard_workflow.invoke(
+            _workflow_input(
+                dataset,
+                record.business_request,
+                current_dashboard=current.model_dump(mode="json"),
+                data_analysis=run.data_analysis,
+                business_analysis=run.business_analysis,
+                feedback=payload.message,
+                logo_url=current.logo_url,
+            ),
+            config={"recursion_limit": 60},
+        )
     schema = DashboardSchema.model_validate(result["dashboard"])
     record.title = schema.title
     record.schema = schema.model_dump(mode="json")
@@ -1114,3 +1215,15 @@ def filter_options(
 
 
 app.include_router(private)
+
+
+if settings.frontend_build_dir:
+
+    class Page(StaticFiles):
+        async def get_response(self, path, scope):
+            response = await super().get_response(path, scope)
+            response.headers["Content-Security-Policy"] = PAGE_POLICY
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+            return response
+
+    app.mount("/", Page(directory=settings.frontend_build_dir, html=True), name="page")

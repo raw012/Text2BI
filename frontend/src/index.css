@@ -311,9 +311,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   font-weight: 500;
   letter-spacing: -.04em;
   line-height: 1.1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
+.company-lockup > div:last-child { min-width: 0; }
 .company-lockup span { display: block; max-width: 920px; margin-top: 7px; overflow: hidden; color: #727a80; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .evaluation-summary {
   min-width: 170px;
@@ -531,3 +531,15 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .sign-in .sign-in-error { color: #b42318; }
 .sign-in-switch, .sign-out { padding: 0; font-size: 13px; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; }
 .sign-out { margin-top: 8px; text-align: left; }
+
+.ai-settings { width: min(620px, 100%); display: grid; gap: 18px; padding: 32px; color: #111827; }
+.ai-settings h1 { margin: 0; font-size: 28px; }
+.ai-settings h2 { margin: 0; font-size: 16px; }
+.ai-settings p { margin: 0; font-size: 14px; line-height: 1.5; color: #4b5563; }
+.ai-settings section { display: grid; justify-items: start; gap: 14px; padding: 24px; background: #fff; border: 1px solid #e2e6ec; border-radius: 12px; }
+.ai-settings label { width: 100%; display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.ai-settings input, .ai-settings select { width: 100%; padding: 11px 12px; font-size: 16px; font-weight: 400; color: inherit; background: #fff; border: 1px solid #cbd2db; border-radius: 8px; }
+.ai-settings .dark-button { padding: 11px 18px; }
+.ai-settings .sign-in-error { color: #b42318; }
+.sample-link { margin: 12px 0; padding: 0; font-size: 14px; color: #2563eb; background: none; border: 0; text-decoration: underline; cursor: pointer; }
+.ai-note { margin: 0; padding: 12px 32px; font-size: 14px; color: #1e3a8a; background: #eff6ff; border-bottom: 1px solid #bfdbfe; }

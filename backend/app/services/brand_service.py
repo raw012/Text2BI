@@ -98,7 +98,7 @@ urlopen = build_opener(_PublicRedirects).open
 
 
 def _download_official_icon(domain: str) -> tuple[bytes, str] | None:
-    if not _is_public_domain(domain):
+    if settings.hosted_demo or not _is_public_domain(domain):
         return None
     homepage = f"https://{domain}/"
     request = Request(homepage, headers={"User-Agent": "Text2BI/1.0"})

@@ -2,6 +2,7 @@ import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
   ArrowRight,
+  KeyRound,
   Bot,
   Check,
   ChevronRight,
@@ -26,6 +27,7 @@ import {
 import { ChartCard } from "./components/ChartCard";
 import { LiveDatabaseAssistant } from "./components/LiveDatabaseAssistant";
 import { api, SIGNED_OUT } from "./lib/api";
+import { AiSettings } from "./components/AiSettings";
 import type { ChatMessage, Dashboard, DashboardSummary, Dataset, DatasetPreview, WorkflowRun } from "./types";
 
 const workflowSteps = [
@@ -62,8 +64,11 @@ function AnalysisStudio() {
   const [filterOptions, setFilterOptions] = useState<Record<string, string[]>>({});
   const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [aiNote, setAiNote] = useState("");
+  const [demo, setDemo] = useState(false);
 
   useEffect(() => {
+    api.config().then((config) => setDemo(config.hosted_demo)).catch(() => undefined);
     api.datasets().then(setAvailableDatasets).catch(() => setAvailableDatasets([]));
     const id = Number(new URLSearchParams(window.location.search).get("dashboard"));
     if (!Number.isInteger(id) || id < 1) return;
@@ -114,6 +119,20 @@ function AnalysisStudio() {
       setWorkflowRun(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Upload failed.");
+    } finally {
+      setLoading(null);
+    }
+  }
+
+  async function addSample() {
+    setLoading("upload");
+    setError("");
+    try {
+      setDataset(await api.addSample());
+      setRequest("Furniture sales: show revenue by region, channel and product");
+      setAvailableDatasets(await api.datasets());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The sample could not be added.");
     } finally {
       setLoading(null);
     }
@@ -181,6 +200,7 @@ function AnalysisStudio() {
       }
       setDashboard(result.result.dashboard);
       setDashboardId(result.result.dashboard_id);
+      setAiNote(result.result.ai_note || "");
       setMessages([]);
       window.history.replaceState({}, "", `?dashboard=${result.result.dashboard_id}`);
     } catch (caught) {
@@ -204,6 +224,7 @@ function AnalysisStudio() {
         throw new Error("The revision finished without a dashboard result.");
       }
       setDashboard(result.result.dashboard);
+      setAiNote(result.result.ai_note || "");
       setMessages((current) => [
         ...current,
         {
@@ -255,15 +276,18 @@ function AnalysisStudio() {
               <div className="data-mode-tabs">
                 <button className={dataMode === "existing" ? "active" : ""} onClick={() => setDataMode("existing")}><Database size={14} /> Existing</button>
                 <button className={dataMode === "upload" ? "active" : ""} onClick={() => setDataMode("upload")}><UploadCloud size={14} /> Upload</button>
+                {!demo && <>
                 <button className={dataMode === "database" ? "active" : ""} onClick={() => setDataMode("database")}><Table2 size={14} /> Database</button>
                 <button className={dataMode === "curated" ? "active" : ""} onClick={() => setDataMode("curated")}><Table2 size={14} /> Curated TLC</button>
+                </>}
               </div>
               {dataMode === "existing" && (
                 <div className="existing-source-picker">
                   {availableDatasets.map((item) => <button key={item.id} className={dataset?.id === item.id ? "selected" : ""} onClick={() => setDataset(item)}><span><FileSpreadsheet size={16} /></span><div><strong>{item.name}</strong><small>{item.row_count.toLocaleString()} rows · {item.column_count} fields</small></div>{dataset?.id === item.id && <Check size={15} />}</button>)}
-                  {!availableDatasets.length && <div className="source-picker-empty">No saved sources yet. Upload a file or connect a database.</div>}
+                  {!availableDatasets.length && <div className="source-picker-empty">No saved sources yet.</div>}
                 </div>
               )}
+              <button type="button" className="sample-link" onClick={() => void addSample()} disabled={loading !== null}>No file? Try made-up furniture sales data</button>
               {dataMode === "upload" && <button
                   className={`upload-zone ${dataset ? "has-file" : ""}`}
                   onClick={() => fileInput.current?.click()}
@@ -384,6 +408,7 @@ function AnalysisStudio() {
       )}
 
       <main className="report-page">
+        {aiNote && <p className="ai-note" role="status">{aiNote}</p>}
         <header className="report-titlebar">
           <div className="company-lockup">
             {dashboard.logo_url ? (
@@ -594,7 +619,7 @@ function ErrorToast({ error, onClose }: { error: string; onClose: () => void }) 
   );
 }
 
-type WorkspaceView = "home" | "dashboards" | "data" | "assistant" | "studio";
+type WorkspaceView = "home" | "dashboards" | "data" | "assistant" | "studio" | "ai";
 
 function App() {
   const [view, setView] = useState<WorkspaceView>(() =>
@@ -604,6 +629,8 @@ function App() {
   const [dashboards, setDashboards] = useState<DashboardSummary[]>([]);
   const [workspaceError, setWorkspaceError] = useState("");
   const [loadingLibrary, setLoadingLibrary] = useState(true);
+  const [keepDays, setKeepDays] = useState<number | null>(null);
+  useEffect(() => { api.config().then((config) => setKeepDays(config.keep_days)).catch(() => undefined); }, []);
   const [studioKey, setStudioKey] = useState(0);
 
   async function refreshLibrary() {
@@ -650,9 +677,10 @@ function App() {
           <WorkspaceNav icon={<House size={17} />} label="Home" active={view === "home"} onClick={() => navigate("home")} />
           <WorkspaceNav icon={<LayoutDashboard size={17} />} label="Dashboards" count={dashboards.length} active={view === "dashboards" || view === "studio"} onClick={() => navigate("dashboards")} />
           <WorkspaceNav icon={<Database size={17} />} label="Data sources" count={datasets.length} active={view === "data"} onClick={() => navigate("data")} />
+          <WorkspaceNav icon={<KeyRound size={17} />} label="AI settings" active={view === "ai"} onClick={() => navigate("ai")} />
           <WorkspaceNav icon={<Bot size={17} />} label="Ask your data" active={view === "assistant"} onClick={() => navigate("assistant")} />
         </nav>
-        <div className="sidebar-foot"><span>Local workspace</span><small>Connected to Text2BI API</small><button type="button" className="sign-out" onClick={() => void api.signOut().finally(() => window.dispatchEvent(new Event(SIGNED_OUT)))}>Sign out</button></div>
+        <div className="sidebar-foot">{keepDays ? <><span>Online demo</span><small>Data is deleted after {keepDays} days. Don't upload private data.</small></> : <span>Your workspace</span>}<button type="button" className="sign-out" onClick={() => void api.signOut().finally(() => window.dispatchEvent(new Event(SIGNED_OUT)))}>Sign out</button></div>
       </aside>
       <main className="workspace-main">
         <header className="workspace-topbar">
@@ -662,6 +690,7 @@ function App() {
         {view === "home" && <WorkspaceHome datasets={datasets} dashboards={dashboards} loading={loadingLibrary} onOpenDashboard={openDashboard} onView={setView} onCreate={openStudio} />}
         {view === "dashboards" && <DashboardLibrary dashboards={dashboards} onOpen={openDashboard} onCreate={openStudio} />}
         {view === "data" && <DataLibrary datasets={datasets} onRefresh={refreshLibrary} onCreate={openStudio} />}
+        {view === "ai" && <AiSettings />}
         {view === "assistant" && <AssistantWorkspace datasets={datasets} onCreate={openStudio} />}
         {view === "studio" && <AnalysisStudio key={studioKey} />}
       </main>
@@ -749,6 +778,9 @@ function DataLibrary({ datasets, onRefresh, onCreate }: { datasets: Dataset[]; o
 
 function AssistantWorkspace({ datasets, onCreate }: { datasets: Dataset[]; onCreate: () => void }) {
   const [mode, setMode] = useState<"saved" | "live">("saved");
+  const [demo, setDemo] = useState(false);
+  useEffect(() => { api.config().then((config) => setDemo(config.hosted_demo)).catch(() => undefined); }, []);
+  if (demo) return <DataAssistant datasets={datasets} onCreate={onCreate} />;
   return <><div className="data-mode-tabs"><button className={mode === "saved" ? "active" : ""} onClick={() => setMode("saved")}>Saved sources</button><button className={mode === "live" ? "active" : ""} onClick={() => setMode("live")}>Live database</button></div>{mode === "saved" ? <DataAssistant datasets={datasets} onCreate={onCreate} /> : <LiveDatabaseAssistant />}</>;
 }
 

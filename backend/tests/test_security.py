@@ -10,6 +10,7 @@ from unittest import mock
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/security.db"
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp()
 os.environ["QWEN_API_KEY"] = ""
+os.environ["AI_KEY_FILE"] = f"{tempfile.mkdtemp()}/ai-key.secret"
 
 from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -48,7 +49,7 @@ class SecurityTest(unittest.TestCase):
 
     # A01 Broken access control
     def test_every_route_needs_sign_in_except_the_public_ones(self):
-        public = {"/health", "/uploads/{name}", "/auth/login", "/auth/register", "/auth/logout"}
+        public = {"/health", "/config", "/uploads/{name}", "/auth/login", "/auth/register", "/auth/logout"}
         client, checked = self.client(), 0
         for path, methods in main.app.openapi()["paths"].items():
             for method in methods:

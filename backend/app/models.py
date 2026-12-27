@@ -23,6 +23,22 @@ class UserSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class AiKey(Base):
+    __tablename__ = "ai_keys"
+
+    user_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    provider: Mapped[str] = mapped_column(String(40))
+    model: Mapped[str] = mapped_column(String(120))
+    secret: Mapped[str] = mapped_column(Text)
+
+
+class AiUsage(Base):
+    __tablename__ = "ai_usage"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
 
