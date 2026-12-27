@@ -296,9 +296,14 @@ def bi_designer(state: WorkflowState) -> dict[str, Any]:
         {
             "request": state["business_request"],
             "user_feedback": state.get("user_feedback"),
-            "data_analysis": data.model_dump(mode="json"),
+            # The KPIs below already hold the metrics and their formulas, so they are not sent twice.
+            "columns": [
+                {"name": column.name, "table_id": column.table_id, "type": column.semantic_type, "unique_count": column.unique_count}
+                for column in data.semantic_columns
+            ],
+            "quality_issues": [issue.description for issue in data.quality_report],
             "business_analysis": business.model_dump(mode="json"),
-            "kpi_results": kpi_results.model_dump(mode="json"),
+            "kpi_results": [result.model_dump(mode="json", exclude={"evidence"}) for result in kpi_results.results],
             "current_dashboard": fallback.model_dump(mode="json"),
             "evaluation_feedback": state.get("evaluation"),
         },
