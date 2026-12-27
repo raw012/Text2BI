@@ -82,15 +82,17 @@ def _ask(messages: list, *, vision: bool = False) -> str | None:
     # Short reasoning keeps these open models inside the small limits of free plans.
     extra = {"reasoning_effort": "low"} if "gpt-oss" in model_name else {}
     model = ChatOpenAI(model=model_name, api_key=access.key, base_url=access.base_url, timeout=45, max_retries=0, **extra)
+    waited = 0.0
     try:
-        for attempt in range(3):
+        for attempt in range(5):
             try:
                 response = model.invoke(messages)
                 break
             except Exception as exc:
                 wait = _wait_for(exc)
-                if wait is None or attempt == 2:
+                if wait is None or attempt == 4 or waited + wait > 150:
                     raise
+                waited += wait
                 time.sleep(wait)
     except Exception as exc:
         # Error text from a provider can repeat part of the key, so only the kind is logged.

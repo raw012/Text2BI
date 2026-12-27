@@ -42,4 +42,4 @@ def sample_key(dataset: Dataset, request: str, logo_url: str | None) -> str | No
         return None
     if not same:
         return None
-    return "sample:" + hashlib.sha256(json.dumps(dataset.profile, sort_keys=True, default=str).encode()).hexdigest()
+    return "sample2:" + hashlib.sha256(json.dumps(dataset.profile, sort_keys=True, default=str).encode()).hexdigest()

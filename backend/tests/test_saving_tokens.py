@@ -6,12 +6,13 @@ from unittest import mock
 
 from tests import test_ai_access as ai
 
+from app.agent_tools.business import validate_business_analysis
 from app.agent_tools.edits import apply_design_changes, simple_edit
 from app.agents import workflow
 from app.database import SessionLocal
 from app.main import dashboard_workflow  # noqa: F401  (loads the app)
 from app.models import DashboardRun, SavedResult
-from app.schemas import DashboardSchema, DataAnalysisSpec, DesignChanges
+from app.schemas import BusinessAnalysisSpec, DashboardSchema, DataAnalysisSpec, DesignChanges
 from app.services import llm_service, saved
 
 
@@ -73,7 +74,7 @@ class SavingTokensTest(unittest.TestCase):
         dataset = client.post("/upload_dataset", files={"files": ("Sample furniture sales.csv", changed)}).json()["id"]
         self.generate(client, dataset, saved.SAMPLE_REQUEST)
         with SessionLocal() as db:
-            self.assertEqual([row.key for row in db.query(SavedResult) if row.key.startswith("sample:")], [])
+            self.assertEqual([row.key for row in db.query(SavedResult) if row.key.startswith("sample")], [])
 
     def test_suggested_request_matches_the_page(self):
         page = (Path(__file__).parents[2] / "frontend/src/App.tsx").read_text()
@@ -100,6 +101,23 @@ class SavingTokensTest(unittest.TestCase):
         self.assertNotIn("time_capabilities", sent)
         self.assertEqual(llm_service._parse(sent, DataAnalysisSpec), data)
         self.assertIsNone(llm_service._parse('{"dataset_summary": "x"}', DataAnalysisSpec))  # real gaps still fail
+
+    def test_simple_kpis_are_named_after_their_formula_and_shown_once(self):
+        _, _, data = self.sample_board(self.client("names"))
+        table = data.table_ids[0]
+
+        def kpi(name, field, aggregation):
+            return {"id": name, "name": name, "business_meaning": name, "table_id": table, "field": field,
+                    "aggregation": aggregation, "required_fields": [field]}
+        spec = BusinessAnalysisSpec.model_validate({
+            "audience": "x", "business_objectives": ["x"], "comparison_requirements": [], "business_questions": [], "dashboard_priorities": [],
+            "kpis": [kpi("Revenue per Order (derived)", "Revenue", "sum"), kpi("Average Revenue per Order", "Revenue", "avg")]})
+        names = [item.name for item in validate_business_analysis(spec, data, saved.SAMPLE_REQUEST).kpis]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(set(names), {"Revenue", "Record Count", "Orders", "Average Revenue"})
+        data.table_ids.append("other")
+        names = [item.name for item in validate_business_analysis(spec, data, saved.SAMPLE_REQUEST).kpis]
+        self.assertIn(f"{table}: Revenue", names)  # with several tables, the name says which one
 
     def sample_board(self, client):
         result = self.generate(client, client.post("/datasets/sample").json()["id"], saved.SAMPLE_REQUEST)
@@ -134,10 +152,11 @@ class SavingTokensTest(unittest.TestCase):
         table = chart.query.table_id
         changes = DesignChanges.model_validate({
             "theme": {"primary": "#112233", "accent": "red;}</style>", "font_family": "x"},
-            "change": [{"id": "nothing", "remove": True}, {"id": kpi.id, "remove": True},
+            "change": [{"id": "nothing", "remove": True}, {"id": kpi.id, "remove": True}, {"id": kpi.id, "title": "Revenue per order"},
                        {"id": chart.id, "title": "Sales by area", "group_by": "Secret", "metric": "Profit"}],
-            "add": [{"type": "bar", "title": "Bad", "table_id": table, "group_by": "Nope", "metric": "Revenue", "aggregation": "sum"},
-                    {"type": "bar", "title": "Good", "table_id": table, "group_by": "Channel", "metric": "Orders", "aggregation": "sum"}],
+            "add": [{"type": "pie", "title": "Again", "table_id": table, "group_by": "Product", "metric": "Revenue", "aggregation": "sum"},
+                    {"type": "bar", "title": "Bad", "table_id": table, "group_by": "Nope", "metric": "Revenue", "aggregation": "sum"},
+                    {"type": "bar", "title": "Orders by channel and region (stacked)", "table_id": table, "group_by": "Channel", "metric": "Orders", "aggregation": "sum"}],
             "add_filters": [{"table_id": table, "field": "Nope"}],
         })
         result = apply_design_changes(dashboard, changes, data, {kpi.metric_id})
@@ -145,9 +164,11 @@ class SavingTokensTest(unittest.TestCase):
                          ("#112233", dashboard.theme["accent"], dashboard.theme["font_family"]))
         same = next(item for item in result.components if item.id == chart.id)
         self.assertEqual((same.title, same.query), ("Sales by area", chart.query))
+        self.assertEqual(next(item for item in result.components if item.id == kpi.id).title, kpi.title)
         self.assertIn(kpi.id, [item.id for item in result.components])
         titles = [item.title for item in result.components]
-        self.assertIn("Good", titles)
+        self.assertIn("Orders by Channel", titles)  # the title may only name what is shown
+        self.assertEqual(titles.count("Again"), 0)
         self.assertNotIn("Bad", titles)
         self.assertEqual(len(result.filters), len(dashboard.filters))
 
