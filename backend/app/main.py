@@ -1,20 +1,21 @@
+import logging
 from pathlib import Path
 from threading import Thread
 from uuid import uuid4
 
 import pandas as pd
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from sqlalchemy import MetaData, Table, create_engine as create_source_engine, inspect, select
-from sqlalchemy.engine import make_url
+from sqlalchemy import MetaData, Table, create_engine as create_source_engine, inspect, select, text
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session
 
 from .agent_tools.dashboard import prepare_dashboard_for_display, render_dashboard
 from .agents.workflow import dashboard_workflow
 from .config import settings
 from .database import Base, SessionLocal, database_url, engine, get_db
-from .models import Dashboard, DashboardMessage, DashboardRun, Dataset, DatasetVersion, LiveConnection
+from .models import Dashboard, DashboardMessage, DashboardRun, Dataset, DatasetVersion, LiveConnection, User
 from .schemas import (
     ChatRefinementRequest,
     ChatRefinementResponse,
@@ -28,6 +29,19 @@ from .schemas import (
     InsightsRequest,
     ModifyDashboardRequest,
     QuerySchema,
+)
+from .security import (
+    ai_runs,
+    allowed_origins,
+    check_source_url,
+    clean_image,
+    connections,
+    current_user,
+    guard_requests,
+    own_logo,
+    owned,
+    read_upload,
+    router as auth_router,
 )
 from .services.data_service import execute_query
 from .services.object_storage import persist_file, read_logo
@@ -51,16 +65,50 @@ from .services.workflow_progress import (
     update_workflow_run,
 )
 
+log = logging.getLogger("text2bi")
+OWNED_MODELS = (Dataset, Dashboard, LiveConnection)
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title=settings.app_name, version="0.2.0", root_path=settings.api_root_path)
+
+def _add_owner_columns() -> None:
+    """Databases made before accounts existed lack owner_id. Their records stay hidden until claimed."""
+    for model in OWNED_MODELS:
+        table = model.__tablename__
+        if "owner_id" not in {column["name"] for column in inspect(engine).get_columns(table)}:
+            with engine.begin() as connection:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN owner_id INTEGER"))
+
+
+_add_owner_columns()
+
+app = FastAPI(
+    title=settings.app_name,
+    version="0.3.0",
+    root_path=settings.api_root_path,
+    **({} if settings.enable_api_docs else {"docs_url": None, "redoc_url": None, "openapi_url": None}),
+)
+app.middleware("http")(guard_requests)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_origin, "http://127.0.0.1:5173"],
+    allow_origins=allowed_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type"],
 )
+app.include_router(auth_router)
+# Every route on this router needs a signed-in account.
+private = APIRouter(dependencies=[Depends(current_user)])
+MAX_FILES = 10
+
+
+def _refuse(exc: Exception, action: str) -> HTTPException:
+    """Show messages this app wrote; keep driver and parser details in the log."""
+    if isinstance(exc, HTTPException):
+        return exc
+    if type(exc) is ValueError:
+        return HTTPException(400, f"{action}: {exc}")
+    log.exception(action)
+    return HTTPException(400, f"{action}. Check the input and try again.")
 
 @app.get("/uploads/{name}")
 def uploaded_logo(name: str):
@@ -69,9 +117,16 @@ def uploaded_logo(name: str):
     except (ValueError, FileNotFoundError):
         raise HTTPException(404, "Logo not found") from None
     suffix = Path(name).suffix.lower()
-    mime = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+    mime = {".png": "image/png", ".jpg": "image/jpeg",
             ".jpeg": "image/jpeg", ".webp": "image/webp", ".ico": "image/x-icon"}
     return Response(content, media_type=mime.get(suffix, "application/octet-stream"))
+
+
+def _checked_logo(url: str | None) -> str | None:
+    try:
+        return own_logo(url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def _latest_run(db: Session, dashboard_id: int) -> DashboardRun | None:
@@ -141,6 +196,7 @@ def _persist_new_dashboard(
 ) -> tuple[Dashboard, DashboardSchema]:
     schema = DashboardSchema.model_validate(result["dashboard"])
     dashboard = Dashboard(
+        owner_id=dataset.owner_id,
         dataset_id=dataset.id,
         title=schema.title,
         business_request=business_request,
@@ -217,7 +273,8 @@ def _run_generate_background(run_id: str, payload: dict) -> None:
             },
         )
     except Exception as exc:
-        fail_workflow_run(run_id, str(exc))
+        log.exception("workflow failed")
+        fail_workflow_run(run_id, str(exc) if type(exc) is ValueError else "The dashboard could not be finished. Please try again.")
 
 
 def _run_chat_background(run_id: str, dashboard_id: int, message: str) -> None:
@@ -287,7 +344,8 @@ def _run_chat_background(run_id: str, dashboard_id: int, message: str) -> None:
             },
         )
     except Exception as exc:
-        fail_workflow_run(run_id, str(exc))
+        log.exception("workflow failed")
+        fail_workflow_run(run_id, str(exc) if type(exc) is ValueError else "The dashboard could not be finished. Please try again.")
 
 
 @app.get("/health")
@@ -295,17 +353,18 @@ def health():
     return {"status": "ok", "mode": "qwen" if settings.qwen_api_key else "heuristic"}
 
 
-@app.get("/live_connections")
-def list_live_connections(db: Session = Depends(get_db)):
-    records = db.query(LiveConnection).order_by(LiveConnection.created_at.desc()).all()
+@private.get("/live_connections")
+def list_live_connections(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    records = db.query(LiveConnection).filter(LiveConnection.owner_id == user.id).order_by(LiveConnection.created_at.desc()).all()
     return [{"id": item.id, "name": item.name, "allowed_tables": item.allowed_tables}
             for item in records]
 
 
-@app.post("/live_connections", status_code=201)
-def create_live_connection(payload: LiveConnectionRequest, db: Session = Depends(get_db)):
+@private.post("/live_connections", status_code=201)
+def create_live_connection(payload: LiveConnectionRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     if not settings.live_connection_secret_prefix:
         raise HTTPException(503, "Live connection secret storage is not configured.")
+    connections.use(str(user.id))
     try:
         validate_url(payload.database_url)
         tables = validate_tables(payload.allowed_tables)
@@ -315,7 +374,7 @@ def create_live_connection(payload: LiveConnectionRequest, db: Session = Depends
     arn = None
     try:
         arn = save_secret(payload.database_url)
-        record = LiveConnection(name=payload.name, secret_arn=arn, allowed_tables=tables)
+        record = LiveConnection(owner_id=user.id, name=payload.name, secret_arn=arn, allowed_tables=tables)
         db.add(record)
         db.commit()
         db.refresh(record)
@@ -330,26 +389,23 @@ def create_live_connection(payload: LiveConnectionRequest, db: Session = Depends
     return {"id": record.id, "name": record.name, "allowed_tables": record.allowed_tables}
 
 
-@app.get("/live_connections/{connection_id}/schema")
-def live_connection_schema(connection_id: int, db: Session = Depends(get_db)):
-    record = db.get(LiveConnection, connection_id)
-    if not record:
-        raise HTTPException(404, "Live connection not found.")
+@private.get("/live_connections/{connection_id}/schema")
+def live_connection_schema(connection_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    record = owned(db, LiveConnection, connection_id, user, "Live connection")
     try:
         return {"tables": source_schema(load_secret(record.secret_arn), record.allowed_tables)}
     except Exception:
         raise HTTPException(502, "Could not inspect the live database.") from None
 
 
-@app.post("/live_connections/{connection_id}/ask")
+@private.post("/live_connections/{connection_id}/ask")
 def ask_live_connection(
     connection_id: int,
     payload: LiveQuestionRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    record = db.get(LiveConnection, connection_id)
-    if not record:
-        raise HTTPException(404, "Live connection not found.")
+    record = owned(db, LiveConnection, connection_id, user, "Live connection")
     try:
         return ask_live(record.secret_arn, record.allowed_tables, payload.question)
     except ValueError as exc:
@@ -358,11 +414,9 @@ def ask_live_connection(
         raise HTTPException(502, "The governed query could not be completed.") from None
 
 
-@app.delete("/live_connections/{connection_id}", status_code=204)
-def remove_live_connection(connection_id: int, db: Session = Depends(get_db)):
-    record = db.get(LiveConnection, connection_id)
-    if not record:
-        raise HTTPException(404, "Live connection not found.")
+@private.delete("/live_connections/{connection_id}", status_code=204)
+def remove_live_connection(connection_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    record = owned(db, LiveConnection, connection_id, user, "Live connection")
     try:
         delete_secret(record.secret_arn)
     except Exception:
@@ -372,9 +426,9 @@ def remove_live_connection(connection_id: int, db: Session = Depends(get_db)):
     return Response(status_code=204)
 
 
-@app.get("/datasets", response_model=list[DatasetResponse])
-def list_datasets(db: Session = Depends(get_db)):
-    records = db.query(Dataset).order_by(Dataset.created_at.desc()).all()
+@private.get("/datasets", response_model=list[DatasetResponse])
+def list_datasets(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    records = db.query(Dataset).filter(Dataset.owner_id == user.id).order_by(Dataset.created_at.desc()).all()
     seen: set[str] = set()
     unique: list[Dataset] = []
     for record in records:
@@ -386,24 +440,21 @@ def list_datasets(db: Session = Depends(get_db)):
     return unique
 
 
-@app.get("/datasets/{dataset_id}", response_model=DatasetResponse)
-def get_dataset(dataset_id: int, db: Session = Depends(get_db)):
-    dataset = db.get(Dataset, dataset_id)
-    if not dataset:
-        raise HTTPException(404, "Dataset not found.")
+@private.get("/datasets/{dataset_id}", response_model=DatasetResponse)
+def get_dataset(dataset_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    dataset = owned(db, Dataset, dataset_id, user, "Dataset")
     return dataset
 
 
-@app.get("/datasets/{dataset_id}/preview")
+@private.get("/datasets/{dataset_id}/preview")
 def preview_dataset(
     dataset_id: int,
     table_id: str | None = None,
     limit: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    dataset = db.get(Dataset, dataset_id)
-    if not dataset:
-        raise HTTPException(404, "Dataset not found.")
+    dataset = owned(db, Dataset, dataset_id, user, "Dataset")
     tables = read_dataset_tables(dataset.file_path)
     selected_id = table_id or next(iter(tables), None)
     if not selected_id or selected_id not in tables:
@@ -459,10 +510,9 @@ def _missing_dashboard_fields(
         for field in fields
         if table_id not in tables or field not in tables[table_id].columns
     ]
-@app.get("/datasets/{dataset_id}/versions")
-def dataset_versions(dataset_id: int, db: Session = Depends(get_db)):
-    if not db.get(Dataset, dataset_id):
-        raise HTTPException(404, "Dataset not found.")
+@private.get("/datasets/{dataset_id}/versions")
+def dataset_versions(dataset_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    owned(db, Dataset, dataset_id, user, "Dataset")
     versions = (
         db.query(DatasetVersion)
         .filter(DatasetVersion.dataset_id == dataset_id)
@@ -484,13 +534,16 @@ def dataset_versions(dataset_id: int, db: Session = Depends(get_db)):
     }
 
 
-@app.post("/upload_dataset", response_model=DatasetResponse)
+@private.post("/upload_dataset", response_model=DatasetResponse)
 async def upload_dataset(
     files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     if not files:
         raise HTTPException(400, "Upload at least one CSV or Excel file.")
+    if len(files) > MAX_FILES:
+        raise HTTPException(400, f"Upload at most {MAX_FILES} files at a time.")
     entries: list[dict] = []
     used_ids: set[str] = set()
     try:
@@ -498,9 +551,7 @@ async def upload_dataset(
             suffix = Path(file.filename or "").suffix.lower()
             if suffix not in {".csv", ".xlsx", ".xls"}:
                 raise ValueError(f"{file.filename}: only CSV and Excel files are supported.")
-            content = await file.read()
-            if len(content) > settings.max_upload_mb * 1024 * 1024:
-                raise ValueError(f"{file.filename} exceeds {settings.max_upload_mb} MB.")
+            content = await read_upload(file, settings.max_upload_mb)
             path = settings.upload_dir / f"{uuid4().hex}{suffix}"
             path.write_bytes(content)
             entries.extend(
@@ -520,14 +571,14 @@ async def upload_dataset(
             raise ValueError(f"Empty tables: {', '.join(empty)}")
         profile = profile_dataset_tables(tables, entries)
     except Exception as exc:
-        raise HTTPException(400, f"Could not read dataset: {exc}") from exc
+        raise _refuse(exc, "Could not read dataset") from exc
 
     names = [file.filename or "dataset" for file in files]
     display_name = names[0] if len(names) == 1 else f"{names[0]} + {len(names) - 1} more"
     existing = next(
         (
             record
-            for record in db.query(Dataset).order_by(Dataset.created_at.desc()).all()
+            for record in db.query(Dataset).filter(Dataset.owner_id == user.id).order_by(Dataset.created_at.desc()).all()
             if record.name.strip().casefold() == display_name.strip().casefold()
         ),
         None,
@@ -557,6 +608,7 @@ async def upload_dataset(
         return existing
 
     dataset = Dataset(
+        owner_id=user.id,
         name=display_name,
         file_path=str(manifest),
         row_count=profile.rows,
@@ -569,14 +621,20 @@ async def upload_dataset(
     return dataset
 
 
-@app.post("/connect_database", response_model=DatasetResponse)
-def connect_database(payload: DatabaseImportRequest, db: Session = Depends(get_db)):
+@private.post("/connect_database", response_model=DatasetResponse)
+def connect_database(payload: DatabaseImportRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Import a governed snapshot from one database table without storing credentials."""
+    connections.use(str(user.id))
     try:
-        parsed = make_url(payload.database_url)
-        if parsed.get_backend_name() not in {"postgresql", "mysql", "mariadb", "sqlite"}:
-            raise ValueError("Supported databases are PostgreSQL, MySQL/MariaDB, and SQLite.")
-        source = create_source_engine(payload.database_url, pool_pre_ping=True)
+        parsed = check_source_url(payload.database_url)
+    except ValueError as exc:
+        raise _refuse(exc, "Could not import database table") from exc
+    return _import_table(payload, parsed, db, user)
+
+
+def _import_table(payload: DatabaseImportRequest, parsed: URL, db: Session, user: User) -> Dataset:
+    try:
+        source = create_source_engine(parsed, pool_pre_ping=True, connect_args={"connect_timeout": 10})
         inspector = inspect(source)
         available = inspector.get_table_names(schema=payload.schema_name)
         if payload.table_name not in available:
@@ -613,13 +671,13 @@ def connect_database(payload: DatabaseImportRequest, db: Session = Depends(get_d
         )
         profile = profile_dataset_tables({table_id: frame}, [entry])
     except Exception as exc:
-        raise HTTPException(400, f"Could not import database table: {exc}") from exc
+        raise _refuse(exc, "Could not import database table") from exc
 
     display_name = payload.dataset_name or f"{parsed.database or 'database'} · {payload.table_name}"
     existing = next(
         (
             record
-            for record in db.query(Dataset).order_by(Dataset.created_at.desc()).all()
+            for record in db.query(Dataset).filter(Dataset.owner_id == user.id).order_by(Dataset.created_at.desc()).all()
             if record.name.strip().casefold() == display_name.strip().casefold()
         ),
         None,
@@ -640,6 +698,7 @@ def connect_database(payload: DatabaseImportRequest, db: Session = Depends(get_d
         dataset = existing
     else:
         dataset = Dataset(
+            owner_id=user.id,
             name=display_name,
             file_path=str(manifest),
             row_count=profile.rows,
@@ -652,40 +711,37 @@ def connect_database(payload: DatabaseImportRequest, db: Session = Depends(get_d
     return dataset
 
 
-@app.post("/datasets/connect_curated_tlc", response_model=DatasetResponse)
+@private.post("/datasets/connect_curated_tlc", response_model=DatasetResponse)
 def connect_curated_tlc(
     table: str = Query(default="tlc_daily", pattern="^(tlc_daily|tlc_pickup_zone)$"),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
     """Register a small Spark-curated serving table using server-side credentials."""
-    url = (
-        database_url.render_as_string(hide_password=False)
-        if hasattr(database_url, "render_as_string") else str(database_url)
-    )
-    if not url.startswith("postgresql"):
+    url = make_url(database_url)
+    if url.get_backend_name() != "postgresql":
         raise HTTPException(409, "The curated TLC connector requires PostgreSQL.")
-    return connect_database(
-        DatabaseImportRequest(
-            database_url=url,
-            schema_name="curated",
-            table_name=table,
-            dataset_name=f"NYC TLC · {table}",
-        ),
-        db,
+    payload = DatabaseImportRequest(
+        database_url="the server's own database",
+        schema_name="curated",
+        table_name=table,
+        dataset_name=f"NYC TLC · {table}",
     )
+    return _import_table(payload, url, db, user)
 
 
-@app.post("/datasets/{dataset_id}/replace", response_model=DatasetResponse)
+@private.post("/datasets/{dataset_id}/replace", response_model=DatasetResponse)
 async def replace_dataset(
     dataset_id: int,
     files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    dataset = db.get(Dataset, dataset_id)
-    if not dataset:
-        raise HTTPException(404, "Dataset not found.")
+    dataset = owned(db, Dataset, dataset_id, user, "Dataset")
     if not files:
         raise HTTPException(400, "Upload at least one CSV or Excel file.")
+    if len(files) > MAX_FILES:
+        raise HTTPException(400, f"Upload at most {MAX_FILES} files at a time.")
 
     entries: list[dict] = []
     used_ids: set[str] = set()
@@ -694,9 +750,7 @@ async def replace_dataset(
             suffix = Path(file.filename or "").suffix.lower()
             if suffix not in {".csv", ".xlsx", ".xls"}:
                 raise ValueError(f"{file.filename}: only CSV and Excel files are supported.")
-            content = await file.read()
-            if len(content) > settings.max_upload_mb * 1024 * 1024:
-                raise ValueError(f"{file.filename} exceeds {settings.max_upload_mb} MB.")
+            content = await read_upload(file, settings.max_upload_mb)
             path = settings.upload_dir / f"{uuid4().hex}{suffix}"
             path.write_bytes(content)
             entries.extend(discover_file_tables(path, file.filename or path.name, used_ids))
@@ -736,7 +790,7 @@ async def replace_dataset(
             )
         profile = profile_dataset_tables(tables, entries)
     except Exception as exc:
-        raise HTTPException(400, f"Could not replace dataset: {exc}") from exc
+        raise _refuse(exc, "Could not replace dataset") from exc
 
     _archive_dataset_version(db, dataset, "replace")
     dataset.name = files[0].filename or dataset.name
@@ -749,30 +803,26 @@ async def replace_dataset(
     return dataset
 
 
-@app.post("/upload_logo")
-async def upload_logo(request: Request, file: UploadFile = File(...)):
-    suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".svg"}:
-        raise HTTPException(400, "Upload a PNG, JPG, WEBP, or SVG logo.")
-    content = await file.read()
-    if len(content) > 5 * 1024 * 1024:
-        raise HTTPException(413, "Logo exceeds 5 MB.")
-    name = f"logo-{uuid4().hex}{suffix}"
+@private.post("/upload_logo")
+async def upload_logo(file: UploadFile = File(...)):
+    content = await read_upload(file, 5)
+    try:
+        content = clean_image(content)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    name = f"logo-{uuid4().hex}.png"
     path = settings.upload_dir / name
     path.write_bytes(content)
     persist_file(path, prefix="logos")
-    return {"logo_url": str(request.base_url).rstrip("/") + f"/uploads/{name}"}
+    return {"logo_url": f"{settings.backend_public_url.rstrip('/')}/uploads/{name}"}
 
 
-@app.post("/generate_dashboard", response_model=GenerateDashboardResponse)
-def generate_dashboard(payload: GenerateDashboardRequest, db: Session = Depends(get_db)):
-    dataset = db.get(Dataset, payload.dataset_id)
-    if not dataset:
-        raise HTTPException(404, "Dataset not found.")
-    logo_url, brand_identity, logo_source = _brand_context(
-        payload.business_request,
-        payload.logo_url,
-    )
+@private.post("/generate_dashboard", response_model=GenerateDashboardResponse)
+def generate_dashboard(payload: GenerateDashboardRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    dataset = owned(db, Dataset, payload.dataset_id, user, "Dataset")
+    logo = _checked_logo(payload.logo_url)
+    ai_runs.use(str(user.id))
+    logo_url, brand_identity, logo_source = _brand_context(payload.business_request, logo)
     result = dashboard_workflow.invoke(
         _workflow_input(
             dataset,
@@ -792,11 +842,12 @@ def generate_dashboard(payload: GenerateDashboardRequest, db: Session = Depends(
     return {"dashboard_id": dashboard.id, "dashboard": schema}
 
 
-@app.post("/workflow_runs/generate")
-def start_generate_workflow(payload: GenerateDashboardRequest, db: Session = Depends(get_db)):
-    if not db.get(Dataset, payload.dataset_id):
-        raise HTTPException(404, "Dataset not found.")
-    run = create_workflow_run("generate")
+@private.post("/workflow_runs/generate")
+def start_generate_workflow(payload: GenerateDashboardRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    owned(db, Dataset, payload.dataset_id, user, "Dataset")
+    payload.logo_url = _checked_logo(payload.logo_url)
+    ai_runs.use(str(user.id))
+    run = create_workflow_run("generate", user.id)
     Thread(
         target=_run_generate_background,
         args=(run["run_id"], payload.model_dump(mode="json")),
@@ -805,15 +856,16 @@ def start_generate_workflow(payload: GenerateDashboardRequest, db: Session = Dep
     return run
 
 
-@app.post("/dashboards/{dashboard_id}/workflow_runs")
+@private.post("/dashboards/{dashboard_id}/workflow_runs")
 def start_chat_workflow(
     dashboard_id: int,
     payload: ChatRefinementRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    if not db.get(Dashboard, dashboard_id):
-        raise HTTPException(404, "Dashboard not found.")
-    run = create_workflow_run("refine")
+    owned(db, Dashboard, dashboard_id, user, "Dashboard")
+    ai_runs.use(str(user.id))
+    run = create_workflow_run("refine", user.id)
     Thread(
         target=_run_chat_background,
         args=(run["run_id"], dashboard_id, payload.message),
@@ -822,19 +874,17 @@ def start_chat_workflow(
     return run
 
 
-@app.get("/workflow_runs/{run_id}")
-def workflow_run_status(run_id: str):
-    run = get_workflow_run(run_id)
+@private.get("/workflow_runs/{run_id}")
+def workflow_run_status(run_id: str, user: User = Depends(current_user)):
+    run = get_workflow_run(run_id, user.id)
     if not run:
         raise HTTPException(404, "Workflow run not found.")
     return run
 
 
-@app.get("/dashboards/{dashboard_id}", response_model=GenerateDashboardResponse)
-def get_dashboard(dashboard_id: int, db: Session = Depends(get_db)):
-    record = db.get(Dashboard, dashboard_id)
-    if not record:
-        raise HTTPException(404, "Dashboard not found.")
+@private.get("/dashboards/{dashboard_id}", response_model=GenerateDashboardResponse)
+def get_dashboard(dashboard_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    record = owned(db, Dashboard, dashboard_id, user, "Dashboard")
     return {
         "dashboard_id": record.id,
         "dashboard": prepare_dashboard_for_display(
@@ -843,9 +893,9 @@ def get_dashboard(dashboard_id: int, db: Session = Depends(get_db)):
     }
 
 
-@app.get("/dashboards")
-def list_dashboards(db: Session = Depends(get_db)):
-    records = db.query(Dashboard).order_by(Dashboard.updated_at.desc()).all()
+@private.get("/dashboards")
+def list_dashboards(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    records = db.query(Dashboard).filter(Dashboard.owner_id == user.id).order_by(Dashboard.updated_at.desc()).all()
     seen: set[tuple[int, str]] = set()
     unique: list[Dashboard] = []
     for record in records:
@@ -872,12 +922,12 @@ def list_dashboards(db: Session = Depends(get_db)):
     }
 
 
-@app.get("/report_templates")
+@private.get("/report_templates")
 def report_templates():
     return {"templates": list_report_templates()}
 
 
-@app.post(
+@private.post(
     "/dashboards/{dashboard_id}/chat",
     response_model=ChatRefinementResponse,
 )
@@ -885,11 +935,11 @@ def refine_with_chat(
     dashboard_id: int,
     payload: ChatRefinementRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    record = db.get(Dashboard, dashboard_id)
-    if not record:
-        raise HTTPException(404, "Dashboard not found.")
+    record = owned(db, Dashboard, dashboard_id, user, "Dashboard")
     dataset = db.get(Dataset, record.dataset_id)
+    ai_runs.use(str(user.id))
     run = _latest_run(db, record.id)
     if not dataset or not run:
         raise HTTPException(409, "Dashboard workflow context is unavailable.")
@@ -924,10 +974,9 @@ def refine_with_chat(
     }
 
 
-@app.get("/dashboards/{dashboard_id}/messages")
-def dashboard_messages(dashboard_id: int, db: Session = Depends(get_db)):
-    if not db.get(Dashboard, dashboard_id):
-        raise HTTPException(404, "Dashboard not found.")
+@private.get("/dashboards/{dashboard_id}/messages")
+def dashboard_messages(dashboard_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    owned(db, Dashboard, dashboard_id, user, "Dashboard")
     messages = (
         db.query(DashboardMessage)
         .filter(DashboardMessage.dashboard_id == dashboard_id)
@@ -942,15 +991,14 @@ def dashboard_messages(dashboard_id: int, db: Session = Depends(get_db)):
     }
 
 
-@app.get("/dashboards/{dashboard_id}/download")
+@private.get("/dashboards/{dashboard_id}/download")
 def download_dashboard(
     dashboard_id: int,
     template_id: str = Query(default="generic-executive"),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    record = db.get(Dashboard, dashboard_id)
-    if not record:
-        raise HTTPException(404, "Dashboard not found.")
+    record = owned(db, Dashboard, dashboard_id, user, "Dashboard")
     dataset = db.get(Dataset, record.dataset_id)
     if not dataset:
         raise HTTPException(404, "Dataset not found.")
@@ -971,13 +1019,14 @@ def download_dashboard(
     )
 
 
-@app.post("/modify_dashboard", response_model=GenerateDashboardResponse)
-def modify_dashboard(payload: ModifyDashboardRequest, db: Session = Depends(get_db)):
-    record = db.get(Dashboard, payload.dashboard_id)
-    if not record:
-        raise HTTPException(404, "Dashboard not found.")
+@private.post("/modify_dashboard", response_model=GenerateDashboardResponse)
+def modify_dashboard(payload: ModifyDashboardRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    record = owned(db, Dashboard, payload.dashboard_id, user, "Dashboard")
     if payload.dashboard:
         schema = payload.dashboard
+        schema.dataset_id = record.dataset_id
+        if schema.logo_url != record.schema.get("logo_url"):
+            schema.logo_url = _checked_logo(schema.logo_url)
         record.title = schema.title
         record.schema = schema.model_dump(mode="json")
         db.commit()
@@ -987,20 +1036,19 @@ def modify_dashboard(payload: ModifyDashboardRequest, db: Session = Depends(get_
             record.id,
             ChatRefinementRequest(message=payload.instruction),
             db,
+            user,
         )
         return {"dashboard_id": record.id, "dashboard": refined["dashboard"]}
     raise HTTPException(400, "Provide an instruction or dashboard schema.")
 
 
-@app.post("/generate_insights")
-def generate_insights(payload: InsightsRequest, db: Session = Depends(get_db)):
-    record = db.get(Dashboard, payload.dashboard_id)
-    if not record:
-        raise HTTPException(404, "Dashboard not found.")
+@private.post("/generate_insights")
+def generate_insights(payload: InsightsRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    record = owned(db, Dashboard, payload.dashboard_id, user, "Dashboard")
     return {"dashboard_id": record.id, "insights": record.schema.get("insights", [])}
 
 
-@app.get("/query")
+@private.get("/query")
 def query_dataset(
     dataset_id: int,
     metric: str,
@@ -1012,10 +1060,9 @@ def query_dataset(
     filter_value: list[str] | None = Query(default=None),
     limit: int = Query(12, ge=1, le=100),
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    dataset = db.get(Dataset, dataset_id)
-    if not dataset:
-        raise HTTPException(404, "Dataset not found.")
+    dataset = owned(db, Dataset, dataset_id, user, "Dataset")
     valid_fields = {
         (column.get("table_id", "main"), column["name"])
         for column in dataset.profile["column_profiles"]
@@ -1043,19 +1090,18 @@ def query_dataset(
             raise ValueError("Unknown table.")
         return execute_query(tables[table_id], query, filters)
     except Exception as exc:
-        raise HTTPException(400, f"Could not execute query: {exc}") from exc
+        raise _refuse(exc, "Could not execute query") from exc
 
 
-@app.get("/filter_options")
+@private.get("/filter_options")
 def filter_options(
     dataset_id: int,
     field: str,
     table_id: str = "main",
     db: Session = Depends(get_db),
+    user: User = Depends(current_user),
 ):
-    dataset = db.get(Dataset, dataset_id)
-    if not dataset:
-        raise HTTPException(404, "Dataset not found.")
+    dataset = owned(db, Dataset, dataset_id, user, "Dataset")
     valid_fields = {
         (column.get("table_id", "main"), column["name"])
         for column in dataset.profile["column_profiles"]
@@ -1065,3 +1111,6 @@ def filter_options(
     tables = read_dataset_tables(dataset.file_path)
     values = tables[table_id][field].dropna().astype(str).value_counts().head(50).index
     return {"options": values.tolist()}
+
+
+app.include_router(private)

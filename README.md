@@ -32,7 +32,7 @@ evaluated revision instead of behaving like another report card.
 The workspace navigation remains visible while creating, viewing, or editing a
 dashboard. The breadcrumb returns to the dashboard library without losing the
 saved report. A new dashboard can start from an existing Text2BI data source, a
-new CSV/Excel upload, or a PostgreSQL, MySQL/MariaDB, or SQLite table snapshot.
+new CSV/Excel upload, or a PostgreSQL or MySQL/MariaDB table snapshot.
 
 Data-source names are unique in the normal workspace view. Uploading the same
 filename again updates the existing logical source and archives the previous
@@ -195,6 +195,15 @@ calculation and validation:
 - `backend/app/agent_tools/dashboard.py`
 - `backend/app/services/visual_service.py`
 
+## Security
+
+Reviewed against the [OWASP Top 10 (2025)](https://owasp.org/Top10/2025/), with AI coding rules based on the [OpenSSF guide](https://best.openssf.org/Security-Focused-Guide-for-AI-Code-Assistant-Instructions). This is a self-review, not a certification.
+
+- Each account sees only its own data, dashboards and connections.
+- Negative tests try what the API must refuse: another account's data, internal network addresses, password guessing, forged sessions, scripts in logos and exported pages, and broken or oversized files.
+- Each pull request runs the tests, CodeQL, Bandit, `pip-audit` and `npm audit`, and starts the containers. Dependabot proposes updates every week.
+- [SECURITY.md](SECURITY.md) lists each category, how it is checked, the known limits, and how to report a problem.
+
 ## Data integrity
 
 Every agent follows the same rules:
@@ -302,7 +311,9 @@ security requirements. Without Secrets Manager configured, creation returns
 
 ## One-command start
 
-Put the Qwen key in `backend/.env`, then run from the repository root:
+Put the Qwen key in `backend/.env`. Copy `.env.example` to `.env` in the repository root and set a database
+password. If you already have a PostgreSQL volume from before, use its current password (`text2bi`) or change it there first.
+Then run from the repository root:
 
 ```bash
 docker compose up --build
@@ -330,7 +341,7 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 If port `8000` is already used by another local application, run Text2BI on
-`8001` and set `frontend/.env` to `VITE_API_URL=http://127.0.0.1:8001`. This
+`8001` and set `frontend/.env` to `VITE_API_URL=http://localhost:8001`. This
 repository currently uses that conflict-free local setting.
 
 SQLite is the default. To use PostgreSQL:
@@ -343,7 +354,7 @@ docker compose up -d postgres
 Then set:
 
 ```dotenv
-DATABASE_URL=postgresql+psycopg://text2bi:text2bi@localhost:5432/text2bi
+DATABASE_URL=postgresql+psycopg://text2bi:YOUR_POSTGRES_PASSWORD@localhost:5432/text2bi
 ```
 
 ### Frontend
@@ -354,6 +365,10 @@ npm install
 cp .env.example .env
 npm run dev
 ```
+
+Create an account when the app opens. To move data saved before accounts existed, run
+`python -m app.claim_data you@example.com` in `backend`. To import from a database on your own computer, set
+`ALLOWED_DATABASE_HOSTS=localhost`.
 
 Open `http://localhost:5173`, select one or more CSV/XLS/XLSX files, optionally
 add a logo, describe the dashboard goal, and select **Generate dashboard**.
@@ -408,7 +423,7 @@ generated mark is an official logo.
 | `POST` | `/datasets/{id}/replace` | Validate and activate a new source version |
 | `GET` | `/datasets/{id}/versions` | List archived dataset versions |
 | `POST` | `/upload_dataset` | Profile multiple CSV/XLS/XLSX files and sheets |
-| `POST` | `/connect_database` | Import a PostgreSQL, MySQL/MariaDB, or SQLite table snapshot without storing credentials |
+| `POST` | `/connect_database` | Import a PostgreSQL or MySQL/MariaDB table snapshot without storing credentials |
 | `POST` | `/datasets/connect_curated_tlc` | Import a Spark-curated TLC serving table using server-side PostgreSQL credentials |
 | `GET`/`POST` | `/live_connections` | List or save live PostgreSQL connections (credentials in Secrets Manager) |
 | `GET` | `/live_connections/{id}/schema` | Inspect current allowlisted table metadata |
@@ -434,7 +449,7 @@ for the current native-development configuration.
 
 ## Current connector roadmap
 
-CSV, Excel, and one-time PostgreSQL, MySQL/MariaDB, and SQLite table snapshots
+CSV, Excel, and one-time PostgreSQL and MySQL/MariaDB table snapshots
 are implemented. Snapshot credentials are used only for the import request.
 The live PostgreSQL assistant stores credentials in Secrets Manager when
 configured and reads the current schema for every question. Production
