@@ -15,8 +15,8 @@ RUN pip install --no-cache-dir -r requirements.txt \
 COPY app ./app
 COPY skills ./skills
 
-# Run without root rights; only the upload folder is writable.
-RUN useradd --create-home --uid 10001 app && mkdir -p uploads && chown app uploads
+# Run without root rights; only the upload and key folders are writable.
+RUN useradd --create-home --uid 10001 app && mkdir -p uploads data && chown app uploads data
 USER app
 
 EXPOSE 8000

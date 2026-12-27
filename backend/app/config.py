@@ -26,6 +26,15 @@ class Settings(BaseSettings):
     trust_proxy: bool = False
     allowed_database_hosts: str = ""
     enable_api_docs: bool = False
+    # Tokens a day that all visitors together may use from the key above. 0 means no limit.
+    shared_daily_tokens: int = 0
+    ai_key_file: Path = Path("data/ai-key.secret")
+    # Public trial: no database connections, no company-site lookups, and data is deleted after a while.
+    hosted_demo: bool = False
+    demo_keep_days: int = 7
+    demo_max_datasets: int = 10
+    max_parallel_runs: int = 3
+    frontend_build_dir: Path | None = None
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

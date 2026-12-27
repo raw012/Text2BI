@@ -7,6 +7,7 @@ __pycache__/
 .venv/
 .pnpm-store/
 .cache/
+backend/data/
 backend/uploads/*
 !backend/uploads/.gitkeep
 frontend/node_modules/

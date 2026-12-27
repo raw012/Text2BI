@@ -23,9 +23,9 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: backend/requirements.txt
-      - run: python -m pip install -r requirements.txt httpx
+      - run: python -m pip install -r requirements.txt
       - name: Unit and negative (security) tests
-        run: python -m unittest discover -s tests
+        run: python -m unittest discover -s tests -t .
       # CVE-2026-137940 has no fixed release. It needs ImageMath and TIFF files; this app uses neither.
       - name: Known holes in Python packages
         run: pipx run --python "$(which python)" pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940

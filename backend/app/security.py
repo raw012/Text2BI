@@ -11,6 +11,7 @@ from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from urllib.parse import urlparse
+from zipfile import BadZipFile, ZipFile
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile
 from PIL import Image
@@ -33,6 +34,12 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 }
+# For the page itself, when this server also delivers the built front end.
+PAGE_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; "
+    "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
 
 
 # ------------------------------------------------------------------ requests
@@ -91,6 +98,7 @@ login_visitor = RateLimiter(40, 15 * 60)
 login_account = RateLimiter(60, 60 * 60)
 new_accounts = RateLimiter(10, 60 * 60)
 ai_runs = RateLimiter(30, 60 * 60)
+key_checks = RateLimiter(20, 60 * 60)
 connections = RateLimiter(30, 60 * 60)
 
 
@@ -215,6 +223,18 @@ async def read_upload(file: UploadFile, limit_mb: int) -> bytes:
     if len(content) > limit_mb * 1024 * 1024:
         raise HTTPException(413, f"The file is larger than {limit_mb} MB.")
     return content
+
+
+def check_workbook(content: bytes) -> None:
+    """Excel files are zip archives; refuse one that would unpack to an enormous size."""
+    if content[:2] == b"PK":
+        try:
+            with ZipFile(BytesIO(content)) as archive:
+                size = sum(item.file_size for item in archive.infolist())
+        except BadZipFile:
+            raise ValueError("The Excel file is damaged.") from None
+        if size > 200 * 1024 * 1024:
+            raise ValueError("The Excel file is too large once unpacked.")
 
 
 def clean_image(content: bytes) -> bytes:

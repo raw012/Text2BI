@@ -34,7 +34,7 @@ def _slug(value: str) -> str:
 
 
 def _title_from_request(request: str) -> str:
-    title = request.strip().splitlines()[0].split(".")[0]
+    title = re.split(r"[.:。：]", request.strip().removeprefix("Company:").strip().splitlines()[0])[0].strip()
     return title[:72] or "Business Performance Overview"
 
 
@@ -148,10 +148,14 @@ def build_dashboard_fallback(
             )
         )
 
-    metric = next(
-        (kpi for kpi in selected_kpis if kpi.aggregation == "count"),
-        selected_kpis[0] if selected_kpis else None,
+    # Chart the measure the request names; count records when it names none.
+    wanted = request.lower()
+    ranked = sorted(
+        selected_kpis,
+        key=lambda kpi: 0 if kpi.field.lower().replace("_", " ") in wanted and kpi.aggregation != "count"
+        else 1 if kpi.aggregation == "count" else 2,
     )
+    metric = ranked[0] if ranked else None
     chart_y = 2
     semantic_map = {
         (column.table_id, column.name): column for column in data.semantic_columns
@@ -164,17 +168,7 @@ def build_dashboard_fallback(
         <= 25
     ][:5]
     for index, dimension in enumerate(comparison_dimensions):
-        chart_metric = next(
-            (
-                kpi
-                for kpi in selected_kpis
-                if kpi.table_id == dimension.table_id and kpi.aggregation == "count"
-            ),
-            next(
-                (kpi for kpi in selected_kpis if kpi.table_id == dimension.table_id),
-                None,
-            ),
-        )
+        chart_metric = next((kpi for kpi in ranked if kpi.table_id == dimension.table_id), None)
         if not chart_metric:
             break
         width = 4 if index < 3 else 6

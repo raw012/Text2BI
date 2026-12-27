@@ -178,6 +178,7 @@ export interface WorkflowRun {
     dashboard_id: number;
     dashboard: Dashboard;
     message?: string;
+    ai_note?: string | null;
   };
   created_at: string;
   updated_at: string;

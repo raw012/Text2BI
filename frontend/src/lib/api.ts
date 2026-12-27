@@ -7,6 +7,11 @@ const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
 export const SIGNED_OUT = "text2bi:signed-out";
 export type Account = { email: string };
+export type AiSettingsState = {
+  providers: { id: string; name: string }[];
+  own: { provider: string; model: string } | null;
+  shared_available: boolean;
+};
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, { credentials: "include", ...init });
@@ -30,6 +35,28 @@ export const api = {
   },
   signOut() {
     return request<void>("/auth/logout", { method: "POST" });
+  },
+  config() {
+    return request<{ hosted_demo: boolean; keep_days: number | null }>("/config");
+  },
+  aiSettings() {
+    return request<AiSettingsState>("/ai_settings");
+  },
+  aiModels(provider: string, key: string) {
+    return request<{ models: string[] }>("/ai_settings/models", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider, key }),
+    });
+  },
+  saveAiKey(provider: string, key: string, model: string) {
+    return request<AiSettingsState>("/ai_settings", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider, key, model }),
+    });
+  },
+  removeAiKey() {
+    return request<AiSettingsState>("/ai_settings", { method: "DELETE" });
+  },
+  addSample() {
+    return request<Dataset>("/datasets/sample", { method: "POST" });
   },
   liveConnections() {
     return request<LiveConnection[]>("/live_connections");
