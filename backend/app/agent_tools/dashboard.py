@@ -460,12 +460,17 @@ def _offline_table_payload(
     return payload
 
 
+def _color(value: Any, fallback: str) -> str:
+    """Only plain hex colours go into the page's styles."""
+    return value if isinstance(value, str) and re.fullmatch(r"#[0-9A-Fa-f]{3,8}", value) else fallback
+
+
 def _embedded_logo(logo_url: str | None) -> str | None:
-    if not logo_url or logo_url.startswith("data:"):
+    if not logo_url or logo_url.startswith("data:image/"):
         return logo_url
     parsed = urlparse(logo_url)
     if "/uploads/" not in parsed.path:
-        return logo_url
+        return None
     candidate = settings.upload_dir / Path(parsed.path).name
     if not candidate.is_file():
         return logo_url
@@ -488,7 +493,7 @@ def _offline_document(
         },
         ensure_ascii=False,
         separators=(",", ":"),
-    ).replace("</", "<\\/")
+    ).replace("<", "\\u003c")
     logo_url = _embedded_logo(dashboard.logo_url)
     logo = (
         f'<img class="company-logo" src="{html.escape(logo_url)}" alt="Company logo">'
@@ -638,10 +643,10 @@ def _offline_document(
         "__DESCRIPTION__": html.escape(dashboard.description),
         "__COMPANY__": html.escape(dashboard.company_name or "Executive intelligence"),
         "__LOGO__": logo,
-        "__PRIMARY__": dashboard.theme.get("primary", "#111827"),
-        "__ACCENT__": dashboard.theme.get("accent", "#00ADEF"),
-        "__SURFACE__": dashboard.theme.get("surface", "#FFFFFF"),
-        "__TEXT__": dashboard.theme.get("text", "#111827"),
+        "__PRIMARY__": _color(dashboard.theme.get("primary"), "#111827"),
+        "__ACCENT__": _color(dashboard.theme.get("accent"), "#00ADEF"),
+        "__SURFACE__": _color(dashboard.theme.get("surface"), "#FFFFFF"),
+        "__TEXT__": _color(dashboard.theme.get("text"), "#111827"),
         "__STATUS__": html.escape(dashboard.workflow_status.replace("_", " ")),
         "__SCORE__": str(dashboard.quality_score),
         "__PAYLOAD__": payload,

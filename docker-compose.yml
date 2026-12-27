@@ -5,11 +5,11 @@ services:
     env_file:
       - ./backend/.env
     environment:
-      DATABASE_URL: postgresql+psycopg://text2bi:text2bi@postgres:5432/text2bi
+      DATABASE_URL: postgresql+psycopg://text2bi:${POSTGRES_PASSWORD:?Copy .env.example to .env and set a password}@postgres:5432/text2bi
       FRONTEND_ORIGIN: http://localhost:5173
       UPLOAD_DIR: /app/uploads
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - uploads_data:/app/uploads
     depends_on:
@@ -27,7 +27,7 @@ services:
       args:
         VITE_API_URL: http://localhost:8000
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     depends_on:
       backend:
         condition: service_healthy
@@ -37,9 +37,9 @@ services:
     environment:
       POSTGRES_DB: text2bi
       POSTGRES_USER: text2bi
-      POSTGRES_PASSWORD: text2bi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set a password}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

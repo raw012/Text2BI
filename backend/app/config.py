@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     upload_bucket: str | None = None
     api_root_path: str = ""
     live_connection_secret_prefix: str | None = None
+    allow_signup: bool = True
+    trust_proxy: bool = False
+    allowed_database_hosts: str = ""
+    enable_api_docs: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

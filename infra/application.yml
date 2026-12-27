@@ -167,6 +167,7 @@ Resources:
             - {Name: FRONTEND_ORIGIN, Value: !Ref PublicOrigin}
             - {Name: BACKEND_PUBLIC_URL, Value: !Sub '${PublicOrigin}/api'}
             - {Name: API_ROOT_PATH, Value: /api}
+            - {Name: TRUST_PROXY, Value: 'true'}
             - {Name: LIVE_CONNECTION_SECRET_PREFIX, Value: !Ref LiveSecretPrefix}
           Secrets:
             - Name: DB_PASSWORD

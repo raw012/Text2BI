@@ -5,17 +5,32 @@ export type LiveAnswer = { answer: string; sql: string; row_count: number; rows:
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
+export const SIGNED_OUT = "text2bi:signed-out";
+export type Account = { email: string };
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, init);
+  const response = await fetch(`${API_URL}${path}`, { credentials: "include", ...init });
+  if (response.status === 401 && path !== "/auth/login" && path !== "/auth/me") window.dispatchEvent(new Event(SIGNED_OUT));
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: "Something went wrong." }));
-    throw new Error(body.detail || "Request failed.");
+    throw new Error(typeof body.detail === "string" ? body.detail : "Please check what you entered.");
   }
   if (response.status === 204) return undefined as T;
   return response.json();
 }
 
 export const api = {
+  me() {
+    return request<Account>("/auth/me");
+  },
+  signIn(mode: "login" | "register", email: string, password: string) {
+    return request<Account>(`/auth/${mode}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }),
+    });
+  },
+  signOut() {
+    return request<void>("/auth/logout", { method: "POST" });
+  },
   liveConnections() {
     return request<LiveConnection[]>("/live_connections");
   },

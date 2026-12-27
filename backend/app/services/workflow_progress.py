@@ -6,6 +6,7 @@ from uuid import uuid4
 
 
 _runs: dict[str, dict[str, Any]] = {}
+_owners: dict[str, int] = {}
 _lock = RLock()
 
 
@@ -13,7 +14,7 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def create_workflow_run(kind: str) -> dict[str, Any]:
+def create_workflow_run(kind: str, owner_id: int) -> dict[str, Any]:
     run_id = uuid4().hex
     record = {
         "run_id": run_id,
@@ -32,6 +33,7 @@ def create_workflow_run(kind: str) -> dict[str, Any]:
     }
     with _lock:
         _runs[run_id] = record
+        _owners[run_id] = owner_id
     return deepcopy(record)
 
 
@@ -46,9 +48,9 @@ def update_workflow_run(run_id: str | None, **changes: Any) -> None:
         record["updated_at"] = _now()
 
 
-def get_workflow_run(run_id: str) -> dict[str, Any] | None:
+def get_workflow_run(run_id: str, owner_id: int) -> dict[str, Any] | None:
     with _lock:
-        record = _runs.get(run_id)
+        record = _runs.get(run_id) if _owners.get(run_id) == owner_id else None
         return deepcopy(record) if record else None
 
 

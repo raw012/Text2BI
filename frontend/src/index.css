@@ -520,3 +520,14 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 
 @media (max-width: 1000px) { .workspace-shell { grid-template-columns: 74px minmax(0,1fr); }.workspace-brand div,.workspace-sidebar nav button span,.workspace-sidebar nav button b,.sidebar-foot { display: none; }.workspace-brand { padding: 0; justify-content: center; }.workspace-sidebar nav button { grid-template-columns: 1fr; place-items: center; }.dashboard-library-grid,.dashboard-library-grid.full { grid-template-columns: repeat(2,minmax(0,1fr)); }.workspace-stats { grid-template-columns: 1fr 1fr; }.data-workspace { grid-template-columns: 250px minmax(0,1fr); }.workspace-return { left: 168px; } }
 @media (max-width: 720px) { .workspace-shell { display: block; }.workspace-sidebar { position: fixed; z-index: 60; right: 0; bottom: 0; left: 0; top: auto; width: auto; height: 58px; padding: 6px; }.workspace-brand,.sidebar-foot { display: none; }.workspace-sidebar nav { height: 100%; margin: 0; grid-template-columns: repeat(4,1fr); }.workspace-sidebar nav button { height: 46px; }.workspace-topbar { padding: 0 14px; }.workspace-search { display: none; }.workspace-page { padding: 24px 14px 90px; }.page-heading { min-height: 110px; }.workspace-stats { grid-template-columns: 1fr 1fr; }.dashboard-library-grid,.dashboard-library-grid.full { grid-template-columns: 1fr; }.data-workspace { display: block; }.data-workspace > aside { border-right: 0; border-bottom: 1px solid #dde2e5; }.data-detail > header { align-items: flex-start; flex-direction: column; gap: 12px; }.assistant-page { width: calc(100% - 28px); padding-bottom: 90px; }.assistant-source { align-items: flex-start; flex-direction: column; gap: 8px; }.assistant-source select { min-width: 230px; }.workspace-return { top: 15px; left: 145px; }.workspace-stats article { padding: 12px; } }
+
+.sign-in { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #f6f8fb; color: #111827; }
+.sign-in form { width: min(380px, 100%); display: grid; gap: 14px; padding: 32px; background: #fff; border: 1px solid #e2e6ec; border-radius: 12px; }
+.sign-in h1 { margin: 0; font-size: 26px; }
+.sign-in p, .sign-in small { margin: 0; font-size: 14px; color: #5b6472; }
+.sign-in label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.sign-in input { padding: 11px 12px; font-size: 16px; font-weight: 400; color: inherit; background: #fff; border: 1px solid #cbd2db; border-radius: 8px; }
+.sign-in .dark-button { justify-content: center; padding: 12px; }
+.sign-in .sign-in-error { color: #b42318; }
+.sign-in-switch, .sign-out { padding: 0; font-size: 13px; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; }
+.sign-out { margin-top: 8px; text-align: left; }

@@ -4,13 +4,14 @@ import socket
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 from PIL import Image, ImageDraw, ImageFont
 
 from ..config import settings
 from ..schemas import BrandIdentitySpec
+from ..security import clean_image
 from .llm_service import qwen_structured
 from .object_storage import persist_file
 
@@ -83,6 +84,19 @@ def _is_public_domain(domain: str) -> bool:
     return True
 
 
+class _PublicRedirects(HTTPRedirectHandler):
+    """Follow a redirect only to another public HTTPS site."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urlparse(newurl)
+        if target.scheme != "https" or not target.hostname or not _is_public_domain(target.hostname):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+urlopen = build_opener(_PublicRedirects).open
+
+
 def _download_official_icon(domain: str) -> tuple[bytes, str] | None:
     if not _is_public_domain(domain):
         return None
@@ -113,7 +127,7 @@ def _download_official_icon(domain: str) -> tuple[bytes, str] | None:
                     content_type = response.headers.get_content_type()
                     content = response.read(1_500_000)
                 if content and content_type.startswith("image/"):
-                    return content, content_type
+                    return clean_image(content), "image/png"
             except Exception:
                 continue
     except Exception:

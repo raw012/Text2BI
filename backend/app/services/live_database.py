@@ -29,11 +29,16 @@ def _secrets():
 
 
 def validate_url(database_url: str) -> None:
+    from ..security import check_source_url
+
     parsed = make_url(database_url)
     if parsed.drivername != "postgresql+psycopg" or not parsed.password:
         raise ValueError("A postgresql+psycopg URL with a password is required.")
-    if settings.db_host and parsed.host != settings.db_host:
-        raise ValueError("Live connections must use the configured PostgreSQL host.")
+    if settings.db_host:
+        if parsed.host != settings.db_host or set(parsed.query) - {"sslmode"}:
+            raise ValueError("Live connections must use the configured PostgreSQL host.")
+    else:
+        check_source_url(database_url)
 
 
 def validate_tables(tables: list[str]) -> list[str]:

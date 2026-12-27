@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { ChartCard } from "./components/ChartCard";
 import { LiveDatabaseAssistant } from "./components/LiveDatabaseAssistant";
-import { api } from "./lib/api";
+import { api, SIGNED_OUT } from "./lib/api";
 import type { ChatMessage, Dashboard, DashboardSummary, Dataset, DatasetPreview, WorkflowRun } from "./types";
 
 const workflowSteps = [
@@ -305,7 +305,7 @@ function AnalysisStudio() {
               <input
                 ref={logoInput}
                 type="file"
-                accept=".png,.jpg,.jpeg,.webp,.svg"
+                accept=".png,.jpg,.jpeg,.webp"
                 hidden
                 onChange={onLogo}
               />
@@ -652,7 +652,7 @@ function App() {
           <WorkspaceNav icon={<Database size={17} />} label="Data sources" count={datasets.length} active={view === "data"} onClick={() => navigate("data")} />
           <WorkspaceNav icon={<Bot size={17} />} label="Ask your data" active={view === "assistant"} onClick={() => navigate("assistant")} />
         </nav>
-        <div className="sidebar-foot"><span>Local workspace</span><small>Connected to Text2BI API</small></div>
+        <div className="sidebar-foot"><span>Local workspace</span><small>Connected to Text2BI API</small><button type="button" className="sign-out" onClick={() => void api.signOut().finally(() => window.dispatchEvent(new Event(SIGNED_OUT)))}>Sign out</button></div>
       </aside>
       <main className="workspace-main">
         <header className="workspace-topbar">

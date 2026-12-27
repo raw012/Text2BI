@@ -13,6 +13,8 @@ def capture_dashboard_html(html: str) -> tuple[str | None, dict[str, Any], str |
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
+            # The page holds everything it needs; block every outside address.
+            page.route("**/*", lambda route: route.abort())
             page.set_content(html, wait_until="domcontentloaded")
             page.wait_for_timeout(1200)
             metrics = page.evaluate(
