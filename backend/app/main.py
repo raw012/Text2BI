@@ -758,6 +758,8 @@ def _import_table(payload: DatabaseImportRequest, parsed: URL, db: Session, user
 
         snapshot_path = settings.upload_dir / f"database-{uuid4().hex}.csv"
         frame.to_csv(snapshot_path, index=False)
+        # Read it back as dashboards will: database dates and decimals aren't JSON values.
+        frame = pd.read_csv(snapshot_path)
         table_id = table_slug(payload.table_name)
         entry = {
             "id": table_id,
