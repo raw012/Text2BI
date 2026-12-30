@@ -1,4 +1,6 @@
+import json
 import logging
+from collections import Counter
 from pathlib import Path
 from threading import BoundedSemaphore, Thread
 from uuid import uuid4
@@ -8,7 +10,8 @@ from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, Upl
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
+from redis.exceptions import RedisError
 from sqlalchemy import MetaData, Table, create_engine as create_source_engine, inspect, select, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session
@@ -17,7 +20,7 @@ from .agent_tools.dashboard import prepare_dashboard_for_display, render_dashboa
 from .agents.workflow import dashboard_workflow
 from .config import settings
 from .database import Base, SessionLocal, database_url, engine, get_db
-from .models import Dashboard, DashboardMessage, DashboardRun, AiKey, Dataset, DatasetVersion, LiveConnection, User
+from .models import Dashboard, DashboardMessage, DashboardRun, AiKey, Dataset, DatasetVersion, FinishedRun, LiveConnection, User
 from .schemas import (
     ChatRefinementRequest,
     ChatRefinementResponse,
@@ -66,10 +69,12 @@ from .services.data_service import (
 from .services.brand_service import infer_brand_identity, resolve_brand_assets
 from .services.report_template_service import list_report_templates
 from .services.workflow_progress import (
+    add_job,
     create_workflow_run,
     fail_workflow_run,
     get_workflow_run,
     update_workflow_run,
+    watch_workflow_run,
 )
 
 log = logging.getLogger("text2bi")
@@ -223,6 +228,7 @@ def _persist_new_dashboard(
     dataset: Dataset,
     business_request: str,
     result: dict,
+    run_id: str | None = None,
 ) -> tuple[Dashboard, DashboardSchema]:
     schema = DashboardSchema.model_validate(result["dashboard"])
     dashboard = Dashboard(
@@ -235,6 +241,8 @@ def _persist_new_dashboard(
     db.add(dashboard)
     db.flush()
     _save_run(db, dashboard.id, result)
+    if run_id:
+        db.add(FinishedRun(run_id=run_id, dashboard_id=dashboard.id, ai_note=_ai_note()))
     db.commit()
     db.refresh(dashboard)
     return dashboard, schema
@@ -254,8 +262,33 @@ def _brand_context(
     return resolve_brand_assets(business_request)
 
 
+def _ai_note() -> str | None:
+    return " ".join(ai_access.notes.get() or []) or None
+
+
+def _publish_saved(run_id: str) -> bool:
+    """Report a run whose dashboard is already in the database. False when there is none."""
+    with SessionLocal() as db:
+        saved_run = db.get(FinishedRun, run_id)
+        board = db.get(Dashboard, saved_run.dashboard_id) if saved_run else None
+        if not board:
+            return False
+        update_workflow_run(
+            run_id,
+            status="completed",
+            node="published",
+            stage="Revision ready" if saved_run.message else "Dashboard ready",
+            message="The evaluated dashboard is ready for review.",
+            progress=100,
+            result={"dashboard_id": board.id, "message": saved_run.message, "dashboard": board.schema, "ai_note": saved_run.ai_note},
+        )
+    return True
+
+
 def _run_generate_background(run_id: str, payload: dict) -> None:
     try:
+        if _publish_saved(run_id):
+            return
         update_workflow_run(
             run_id,
             status="running",
@@ -299,6 +332,7 @@ def _run_generate_background(run_id: str, payload: dict) -> None:
                 dataset,
                 payload["business_request"],
                 result,
+                run_id,
             )
         update_workflow_run(
             run_id,
@@ -311,16 +345,20 @@ def _run_generate_background(run_id: str, payload: dict) -> None:
             result={
                 "dashboard_id": dashboard.id,
                 "dashboard": schema.model_dump(mode="json"),
-                "ai_note": " ".join(ai_access.notes.get() or []) or None,
+                "ai_note": _ai_note(),
             },
         )
     except Exception as exc:
         log.exception("workflow failed")
+        if _publish_saved(run_id):  # another worker finished the same job first
+            return
         fail_workflow_run(run_id, str(exc) if type(exc) is ValueError else "The dashboard could not be finished. Please try again.")
 
 
 def _run_chat_background(run_id: str, dashboard_id: int, message: str) -> None:
     try:
+        if _publish_saved(run_id):
+            return
         with SessionLocal() as db:
             record = db.get(Dashboard, dashboard_id)
             if not record:
@@ -370,6 +408,7 @@ def _run_chat_background(run_id: str, dashboard_id: int, message: str) -> None:
                     content=assistant_message,
                 )
             )
+            db.add(FinishedRun(run_id=run_id, dashboard_id=record.id, message=assistant_message, ai_note=_ai_note()))
             db.commit()
         update_workflow_run(
             run_id,
@@ -383,12 +422,36 @@ def _run_chat_background(run_id: str, dashboard_id: int, message: str) -> None:
                 "dashboard_id": dashboard_id,
                 "message": assistant_message,
                 "dashboard": schema.model_dump(mode="json"),
-                "ai_note": " ".join(ai_access.notes.get() or []) or None,
+                "ai_note": _ai_note(),
             },
         )
     except Exception as exc:
         log.exception("workflow failed")
+        if _publish_saved(run_id):  # another worker finished the same job first
+            return
         fail_workflow_run(run_id, str(exc) if type(exc) is ValueError else "The dashboard could not be finished. Please try again.")
+
+
+RUNNERS = {"generate": _run_generate_background, "refine": _run_chat_background}
+
+
+def run_job(kind: str, run_id: str, owner_id: int, arguments: list) -> None:
+    _in_slot(owner_id, RUNNERS[kind], run_id, *arguments)
+
+
+def _start_run(kind: str, user: User, *arguments) -> dict:
+    """Queue the run for a worker, or do it in this process when there is no Redis."""
+    ai_runs.use(str(user.id))
+    try:
+        run = create_workflow_run(kind, user.id)
+        if settings.redis_url:
+            add_job(run["run_id"], user.id, kind, list(arguments))
+            return run
+    except RedisError:
+        log.exception("the queue could not be reached")
+        raise HTTPException(503, "Dashboards can't be made right now. Please try again in a minute.") from None
+    Thread(target=run_job, args=(kind, run["run_id"], user.id, list(arguments)), daemon=True).start()
+    return run
 
 
 @app.get("/health")
@@ -958,14 +1021,7 @@ def generate_dashboard(payload: GenerateDashboardRequest, db: Session = Depends(
 def start_generate_workflow(payload: GenerateDashboardRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
     owned(db, Dataset, payload.dataset_id, user, "Dataset")
     payload.logo_url = _checked_logo(payload.logo_url)
-    ai_runs.use(str(user.id))
-    run = create_workflow_run("generate", user.id)
-    Thread(
-        target=_in_slot,
-        args=(user.id, _run_generate_background, run["run_id"], payload.model_dump(mode="json")),
-        daemon=True,
-    ).start()
-    return run
+    return _start_run("generate", user, payload.model_dump(mode="json"))
 
 
 @private.post("/dashboards/{dashboard_id}/workflow_runs")
@@ -976,14 +1032,7 @@ def start_chat_workflow(
     user: User = Depends(current_user),
 ):
     owned(db, Dashboard, dashboard_id, user, "Dashboard")
-    ai_runs.use(str(user.id))
-    run = create_workflow_run("refine", user.id)
-    Thread(
-        target=_in_slot,
-        args=(user.id, _run_chat_background, run["run_id"], dashboard_id, payload.message),
-        daemon=True,
-    ).start()
-    return run
+    return _start_run("refine", user, dashboard_id, payload.message)
 
 
 @private.get("/workflow_runs/{run_id}")
@@ -992,6 +1041,35 @@ def workflow_run_status(run_id: str, user: User = Depends(current_user)):
     if not run:
         raise HTTPException(404, "Workflow run not found.")
     return run
+
+
+STREAM_SECONDS = 300  # then the browser reconnects, which checks the sign-in again
+MAX_STREAMS = 6
+_streams: Counter[int] = Counter()
+
+
+@private.get("/workflow_runs/{run_id}/events")
+def workflow_run_events(run_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Send each change of a run to the browser as it happens (server-sent events)."""
+    owner_id = user.id
+    if not get_workflow_run(run_id, owner_id):
+        raise HTTPException(404, "Workflow run not found.")
+    if _streams[owner_id] >= MAX_STREAMS:
+        raise HTTPException(429, "Too many open pages are watching. Please close some.")
+    db.close()  # a long answer must not hold a database connection
+
+    async def events():
+        _streams[owner_id] += 1
+        try:
+            async for run in watch_workflow_run(run_id, owner_id, STREAM_SECONDS):
+                yield f"data: {json.dumps(run)}\n\n" if run else "event: ping\ndata: {}\n\n"
+        except RedisError:
+            log.warning("a progress stream lost Redis")  # the page reconnects or asks instead
+        finally:
+            _streams[owner_id] -= 1
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @private.get("/dashboards/{dashboard_id}", response_model=GenerateDashboardResponse)

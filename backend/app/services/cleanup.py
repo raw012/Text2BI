@@ -7,7 +7,7 @@ from threading import Thread
 
 from ..config import settings
 from ..database import SessionLocal
-from ..models import AiUsage, Dashboard, DashboardMessage, DashboardRun, Dataset, DatasetVersion, SavedResult
+from ..models import AiUsage, Dashboard, DashboardMessage, DashboardRun, Dataset, DatasetVersion, FinishedRun, SavedResult
 
 log = logging.getLogger("text2bi")
 
@@ -24,6 +24,7 @@ def delete_old_data() -> int:
                                    (DatasetVersion, DatasetVersion.dataset_id, datasets),
                                    (SavedResult, SavedResult.dataset_id, datasets), (Dataset, Dataset.id, datasets)):
             db.query(model).filter(column.in_(ids)).delete(synchronize_session=False)
+        db.query(FinishedRun).filter(FinishedRun.created_at < now - timedelta(days=2)).delete()
         db.query(AiUsage).filter(AiUsage.day < (now - timedelta(days=60)).date().isoformat()).delete()
         db.commit()
     for path in settings.upload_dir.iterdir():

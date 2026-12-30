@@ -16,3 +16,4 @@ boto3==1.45.8
 sqlglot==30.41.0
 cryptography==51.0.1
 httpx==0.29.0
+redis==8.2.1
