@@ -13,12 +13,57 @@ export type AiSettingsState = {
   shared_available: boolean;
 };
 
+class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const RUN_LIMIT = 15 * 60 * 1000;
+const QUIET_LIMIT = 30 * 1000;
+
+/** Follow a run over server-sent events. Resolves to null when the connection can't be used. */
+function followRun(runId: string, onUpdate: (run: WorkflowRun) => void): Promise<WorkflowRun | null> {
+  if (typeof EventSource === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const source = new EventSource(`${API_URL}/workflow_runs/${runId}/events`, { withCredentials: true });
+    let failures = 0;
+    let quiet = 0;
+    const finish = (run: WorkflowRun | null) => {
+      window.clearTimeout(quiet);
+      window.clearTimeout(limit);
+      source.close();
+      resolve(run);
+    };
+    const limit = window.setTimeout(() => finish(null), RUN_LIMIT);
+    const alive = () => {
+      failures = 0;
+      window.clearTimeout(quiet);
+      quiet = window.setTimeout(() => finish(null), QUIET_LIMIT);
+    };
+    quiet = window.setTimeout(() => finish(null), QUIET_LIMIT);
+    source.addEventListener("ping", alive);
+    source.onmessage = (event) => {
+      alive();
+      const run = JSON.parse(event.data) as WorkflowRun;
+      onUpdate(run);
+      if (run.status === "completed" || run.status === "failed") finish(run);
+    };
+    source.onerror = () => {
+      failures += 1;
+      if (source.readyState === EventSource.CLOSED || failures >= 3) finish(null);
+    };
+  });
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, { credentials: "include", ...init });
   if (response.status === 401 && path !== "/auth/login" && path !== "/auth/me") window.dispatchEvent(new Event(SIGNED_OUT));
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: "Something went wrong." }));
-    throw new Error(typeof body.detail === "string" ? body.detail : "Please check what you entered.");
+    throw new ApiError(response.status, typeof body.detail === "string" ? body.detail : "Please check what you entered.");
   }
   if (response.status === 204) return undefined as T;
   return response.json();
@@ -150,15 +195,23 @@ export const api = {
     return request<{ dashboard_id: number; dashboard: Dashboard }>(`/dashboards/${dashboardId}`);
   },
   async waitForRun(runId: string, onUpdate: (run: WorkflowRun) => void) {
-    const deadline = Date.now() + 15 * 60 * 1000;
+    const deadline = Date.now() + RUN_LIMIT;
+    let run = await followRun(runId, onUpdate);
+    let lastAnswer = Date.now();
     while (Date.now() < deadline) {
-      const run = await this.workflowRun(runId);
-      onUpdate(run);
-      if (run.status === "completed") return run;
-      if (run.status === "failed") {
-        throw new Error(run.error || "The AI workflow failed.");
+      if (run?.status === "completed") return run;
+      if (run?.status === "failed") throw new Error(run.error || "The AI workflow failed.");
+      // Live updates aren't available here, so ask instead. Keep asking through a short restart.
+      if (run) await new Promise((resolve) => window.setTimeout(resolve, 1000));
+      try {
+        run = await this.workflowRun(runId);
+        lastAnswer = Date.now();
+        onUpdate(run);
+      } catch (error) {
+        const restarting = !(error instanceof ApiError) || error.status >= 500;
+        if (!restarting || Date.now() - lastAnswer > 60 * 1000) throw error;
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 700));
     }
     throw new Error("The workflow exceeded 15 minutes and was stopped in the UI.");
   },

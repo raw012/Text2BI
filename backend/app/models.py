@@ -114,6 +114,18 @@ class DashboardMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class FinishedRun(Base):
+    """Saved together with a run's dashboard, so a job that is tried twice is only applied once."""
+
+    __tablename__ = "finished_runs"
+
+    run_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    dashboard_id: Mapped[int] = mapped_column(Integer)
+    message: Mapped[str | None] = mapped_column(Text)
+    ai_note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class LiveConnection(Base):
     __tablename__ = "live_connections"
 

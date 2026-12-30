@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     demo_keep_days: int = 7
     demo_max_datasets: int = 10
     max_parallel_runs: int = 3
+    # With Redis, AI runs go to separate workers (python -m app.worker) and survive restarts.
+    redis_url: str | None = None
+    job_stale_seconds: int = 30
     frontend_build_dir: Path | None = None
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

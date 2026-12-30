@@ -89,6 +89,23 @@ The app keeps AI use low:
 
 Keep the file at `AI_KEY_FILE` (default `backend/data/ai-key.secret`) private and back it up: without it, saved keys can't be read.
 
+## Live progress and workers
+
+The browser follows a run over server-sent events (SSE). If the stream can't be used, it asks once a second instead.
+
+Without `REDIS_URL`, the API does the AI work itself and a restart ends unfinished runs. With it, runs go into a Redis Stream:
+
+```bash
+REDIS_URL=redis://localhost:6379/0 python -m app.worker   # in backend, next to the API with the same settings
+```
+
+- A worker reports every few seconds that it is alive. If it is silent for `JOB_STALE_SECONDS` (30), another worker starts the job again from the beginning, up to three times in total.
+- A finished run is recorded in the same database transaction as its dashboard, so a repeated job never makes a second one.
+- Workers and the API must share the database, `UPLOAD_DIR` (or `UPLOAD_BUCKET`) and `AI_KEY_FILE`.
+- Keep Redis on a private network. It holds requests and results for up to a day, never AI keys.
+
+Docker Compose starts Redis and one worker. To test the queue, set `REDIS_TEST_URL` to an empty Redis.
+
 ## Checks
 
 ```bash
@@ -115,7 +132,8 @@ Keep the file at `AI_KEY_FILE` (default `backend/data/ai-key.secret`) private an
 | `POST` | `/upload_logo` | Store an optional dashboard logo |
 | `POST` | `/generate_dashboard` | Run the iterative multi-agent workflow |
 | `POST` | `/workflow_runs/generate` | Start generation without blocking the browser |
-| `GET` | `/workflow_runs/{run_id}` | Poll real LangGraph node and iteration progress |
+| `GET` | `/workflow_runs/{run_id}/events` | Follow a run live: each agent step as a server-sent event |
+| `GET` | `/workflow_runs/{run_id}` | Current step of a run, for browsers that can't keep a stream open |
 | `POST` | `/dashboards/{id}/workflow_runs` | Start a targeted chat refinement |
 | `GET` | `/dashboards/{id}` | Restore a generated dashboard in the browser |
 | `GET` | `/dashboards` | List saved dashboards for the workspace library |
