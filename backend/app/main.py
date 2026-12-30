@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 from collections import Counter
 from pathlib import Path
 from threading import BoundedSemaphore, Thread
@@ -14,6 +15,7 @@ from fastapi.responses import Response, StreamingResponse
 from redis.exceptions import RedisError
 from sqlalchemy import MetaData, Table, create_engine as create_source_engine, inspect, select, text
 from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from .agent_tools.dashboard import prepare_dashboard_for_display, render_dashboard
@@ -79,7 +81,6 @@ from .services.workflow_progress import (
 
 log = logging.getLogger("text2bi")
 OWNED_MODELS = (Dataset, Dashboard, LiveConnection)
-Base.metadata.create_all(bind=engine)
 
 
 def _add_owner_columns() -> None:
@@ -91,7 +92,20 @@ def _add_owner_columns() -> None:
                 connection.execute(text(f"ALTER TABLE {table} ADD COLUMN owner_id INTEGER"))
 
 
-_add_owner_columns()
+def _prepare_database() -> None:
+    """The API and its workers may start together on an empty database and both create the tables."""
+    for attempt in range(5):
+        try:
+            Base.metadata.create_all(bind=engine)
+            _add_owner_columns()
+            return
+        except DBAPIError:
+            if attempt == 4:
+                raise
+            time.sleep(0.5 * (attempt + 1))
+
+
+_prepare_database()
 
 app = FastAPI(
     title=settings.app_name,
