@@ -17,6 +17,8 @@ description: >-
 - Accepted input: one or more CSV/XLS/XLSX files; every Excel sheet is a
   separate table and fields are addressed by `(table_id, field)`.
 - Output: `DataAnalysisSpec`
+- Before this step, Python measures every column: type, missing and different values, range, typical value and
+  most common categories. Read those facts first and explain the data before proposing metrics.
 - The LLM may enrich semantic descriptions only. Row counts, missing values,
   duplicates, metric discovery, date capabilities, KPI values, MoM, QoQ, and
   YoY results must come from Python tools.

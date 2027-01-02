@@ -51,6 +51,21 @@ def _redis() -> redis.Redis:
                                 socket_timeout=15, retry=Retry(ExponentialBackoff(cap=1), 3))
 
 
+def shared_count(key: str, seconds: int) -> int:
+    """How often this happened lately, on all machines together."""
+    with _redis().pipeline() as pipe:
+        pipe.zremrangebyscore(key, 0, time.time() - seconds)
+        pipe.zcard(key)
+        return pipe.execute()[1]
+
+
+def shared_add(key: str, seconds: int) -> None:
+    with _redis().pipeline() as pipe:
+        pipe.zadd(key, {uuid4().hex: time.time()})
+        pipe.expire(key, seconds)
+        pipe.execute()
+
+
 def _key(run_id: str) -> str:
     return f"text2bi:run:{run_id}"
 

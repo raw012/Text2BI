@@ -27,7 +27,7 @@ from ..schemas import (
     VisualReview,
 )
 from ..services import saved
-from ..services.data_service import read_dataset_tables
+from ..services.data_service import describe_columns, read_dataset_tables
 from ..services.llm_service import qwen_structured, qwen_vision_structured
 from ..services.visual_service import capture_dashboard_html
 from ..services.workflow_progress import update_workflow_run
@@ -143,9 +143,11 @@ def data_analyst(state: WorkflowState) -> dict[str, Any]:
     enriched = _ask_ai(
         state,
         "data_analysis",
-        "Review and enrich the deterministic dataset analysis. Preserve every calculated fact.",
+        "First work out what one row stands for and what each column means, using the measured facts in columns. "
+        "Say so in dataset_summary and in each business_meaning, in one plain sentence each, and say when you are unsure. "
+        "Then review and enrich the deterministic dataset analysis. Preserve every calculated fact.",
         {
-            "profile": state["profile"],
+            "columns": describe_columns(state["profile"]),
             "deterministic_analysis": deterministic.model_dump(mode="json"),
             "user_request": None if first else state["business_request"],
             "evaluation_feedback": state.get("evaluation"),
@@ -178,6 +180,7 @@ def business_analyst(state: WorkflowState) -> dict[str, Any]:
         {
             "request": state["business_request"],
             "user_feedback": state.get("user_feedback"),
+            "columns": describe_columns(state["profile"]),
             "data_analysis": data.model_dump(mode="json"),
             "evaluation_feedback": state.get("evaluation"),
         },

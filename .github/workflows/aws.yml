@@ -1,12 +1,12 @@
 name: AWS demo
 
-# deploy: build, create everything, test it. spark: run the taxi job. remove: delete everything.
+# deploy: build, create everything, test it. spark: run the taxi job. *-scaling: measure more machines. remove: delete everything.
 on:
   workflow_dispatch:
     inputs:
       action:
         type: choice
-        options: [deploy, spark, remove]
+        options: [deploy, spark, spark-scaling, user-scaling, remove]
         default: deploy
   workflow_call:
   # A forgotten demo is removed after AWS_KEEP_HOURS (6 by default).

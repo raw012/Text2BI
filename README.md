@@ -8,6 +8,7 @@ Upload a CSV or Excel file, describe what you want to know, and get an interacti
 
 ## What it does
 
+- **Understands the data first.** Before any AI plans a dashboard, code measures every column: type, range, common values and gaps. The AI then explains what each column means. See it under **Data sources → About this data**.
 - **Builds dashboards from a request.** AI agents choose the KPIs, charts, filters and layout, then review the result and fix problems.
 - **Calculates with code, not AI.** Every KPI and chart value comes from your data through Python. Insights keep the numbers behind them.
 - **Edits by chat.** Dashboard Copilot changes only the part you ask about and saves a new revision.
@@ -18,7 +19,7 @@ Upload a CSV or Excel file, describe what you want to know, and get an interacti
 
 ```mermaid
 flowchart LR
-  A("Data + request") --> B("Analyze data<br/>and plan KPIs") --> C("Calculate<br/>in Python") --> D("Design charts") --> E{"Review"}
+  A("Data + request") --> M("Measure<br/>every column") --> B("Explain data<br/>and plan KPIs") --> C("Calculate<br/>in Python") --> D("Design charts") --> E{"Review"}
   E -->|Good| F("Dashboard")
   E -.->|Fix| B
   F -.->|Chat edit| B

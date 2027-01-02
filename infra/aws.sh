@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: infra/aws.sh deploy | spark | remove | remove-old
+# Usage: infra/aws.sh deploy | spark | spark-scaling | user-scaling | remove | remove-old
 # GitHub Actions runs this (.github/workflows/aws.yml). It needs the roles from infra/access.yml.
 set -euo pipefail
 export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=""
@@ -108,6 +108,7 @@ remove_old() {
 
 case "${1:-}" in
   deploy|spark|remove) "$1" ;;
+  spark-scaling|user-scaling) exec "$root/experiments/run.sh" "$1" ;;
   remove-old) remove_old ;;
   *) sed -n '2p' "$0" >&2; exit 2 ;;
 esac

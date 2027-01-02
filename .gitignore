@@ -1,6 +1,15 @@
 .DS_Store
 ._*
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.secret
+.aws/
+/data/
+*.parquet
+experiments/out/
 __pycache__/
 *.py[cod]
 *.db

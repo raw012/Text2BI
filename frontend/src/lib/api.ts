@@ -1,4 +1,4 @@
-import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Dataset, DatasetPreview, WorkflowRun } from "../types";
+import type { ChartData, ChatMessage, Dashboard, DashboardSummary, Dataset, DatasetPreview, DatasetUnderstanding, WorkflowRun } from "../types";
 
 export type LiveConnection = { id: number; name: string; allowed_tables: string[] };
 export type LiveAnswer = { answer: string; sql: string; row_count: number; rows: Record<string, unknown>[]; schema: unknown[] };
@@ -127,6 +127,9 @@ export const api = {
   },
   dataset(datasetId: number) {
     return request<Dataset>(`/datasets/${datasetId}`);
+  },
+  datasetUnderstanding(datasetId: number) {
+    return request<DatasetUnderstanding>(`/datasets/${datasetId}/understanding`);
   },
   datasetPreview(datasetId: number, tableId?: string) {
     const params = new URLSearchParams({ limit: "25" });

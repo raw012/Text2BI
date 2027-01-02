@@ -236,6 +236,17 @@ def validate_data_analysis(
         (column.table_id, column.name)
         for column in profile.column_profiles
     }
+    # The AI may explain a column, but what was measured stays as measured.
+    meanings = {(item.table_id, item.name): item.business_meaning for item in spec.semantic_columns}
+    spec.semantic_columns = [
+        SemanticColumn(
+            name=column.name, table_id=column.table_id, semantic_type=column.semantic_type,
+            business_meaning=(meanings.get((column.table_id, column.name)) or _label(column.name))[:300],
+            nullable=column.null_count > 0, unique_count=column.unique_count,
+        )
+        for column in profile.column_profiles
+    ]
+    spec.row_count, spec.column_count = profile.rows, profile.columns
     spec.metrics = [
         metric
         for metric in spec.metrics

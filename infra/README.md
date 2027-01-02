@@ -30,13 +30,15 @@ Run **Actions → AWS demo** and choose:
 
 1. `deploy` builds the images, creates everything and tests it.
 2. `spark` copies the 2024 taxi trips to S3 and reduces them on four machines.
-3. `remove` deletes everything, including the data.
+3. `spark-scaling` times Spark on 1, 2, 4 and 8 machines with 14 years of trips, and `user-scaling` imitates up to 10,000 people
+   on 1, 2 and 4 website machines. See [`experiments`](../experiments).
+4. `remove` deletes everything, including the data.
 
 With the variable `AWS_AUTO_DEPLOY=true`, every change to `main` that passes its checks is deployed too.
 
 ## Cost
 
-While it runs, expect roughly 20 US cents an hour, plus a few tens of cents for each Spark run. A forgotten copy is removed after about
+While it runs, expect roughly 20 US cents an hour, plus a few tens of cents for a Spark run and a few dollars for `spark-scaling`. A forgotten copy is removed after about
 six hours (`AWS_KEEP_HOURS`). Budget emails can arrive hours late and don't stop spending, so remove the demo when you finish.
 
 ## Safety

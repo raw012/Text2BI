@@ -235,6 +235,21 @@ Resources:
               - Effect: Allow
                 Action: secretsmanager:DeleteSecret
                 Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:us-east-1:${AWS::AccountId}:secret:text2bi/connectors/*'
+              # For the scaling experiments: change the number of machines and run a one-off task.
+              - Effect: Allow
+                Action: [ecs:UpdateService, ecs:DescribeServices, ecs:DescribeTasks, ecs:StopTask]
+                Resource: !Sub 'arn:${AWS::Partition}:ecs:us-east-1:${AWS::AccountId}:*/text2bi-demo-*'
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Sub 'arn:${AWS::Partition}:ecs:us-east-1:${AWS::AccountId}:task-definition/text2bi-demo-worker:*'
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/text2bi-demo-*'
+                Condition:
+                  StringEquals: {iam:PassedToService: ecs-tasks.amazonaws.com}
+              - Effect: Allow
+                Action: cloudwatch:GetMetricStatistics
+                Resource: '*'
               # Read-only, to confirm that nothing is left running after removal.
               - Effect: Allow
                 Action: [secretsmanager:ListSecrets, tag:GetResources]

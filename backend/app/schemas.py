@@ -11,6 +11,11 @@ Aggregation = Literal["sum", "avg", "count", "min", "max", "distinct_count"]
 TimeGrain = Literal["none", "day", "week", "month", "quarter", "year"]
 
 
+class ValueCount(BaseModel):
+    value: str
+    count: int
+
+
 class ColumnProfile(BaseModel):
     name: str
     table_id: str = "main"
@@ -19,6 +24,12 @@ class ColumnProfile(BaseModel):
     null_count: int
     unique_count: int
     sample_values: list[Any] = Field(default_factory=list)
+    # Measured facts. Data added before these existed has none of them.
+    lowest: Any = None
+    typical: Any = None
+    highest: Any = None
+    negative_count: int = 0
+    common_values: list[ValueCount] = Field(default_factory=list)
 
 
 class TableProfile(BaseModel):

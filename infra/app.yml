@@ -334,6 +334,8 @@ Resources:
           HealthCheck:
             Command: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
             StartPeriod: 90
+            Timeout: 15
+            Retries: 6 # a busy machine is slow, not broken
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -547,7 +549,41 @@ Resources:
         '--year': '2024'
         '--database-secret-arn': !GetAtt Database.MasterUserSecret.SecretArn
         '--db-host': !GetAtt Database.Endpoint.Address
+  # Times the same work on different numbers of machines. It only reads public files, so it needs no private network.
+  ScalingJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub '${AWS::StackName}-scaling'
+      Role: !GetAtt SparkRole.Arn
+      GlueVersion: '5.1'
+      WorkerType: G.1X
+      NumberOfWorkers: 2
+      Timeout: 45
+      MaxRetries: 0
+      ExecutionProperty: {MaxConcurrentRuns: 4}
+      Command:
+        Name: glueetl
+        PythonVersion: '3'
+        ScriptLocation: !Sub 's3://${Files}/spark/spark_scaling.py'
+      DefaultArguments:
+        '--job-language': python
+        '--input': !Sub 's3://${Files}/spark/trips/'
 Outputs:
+  Cluster:
+    Value: !Ref Cluster
+  WebService:
+    Value: !GetAtt WebService.Name
+  WorkerService:
+    Value: !GetAtt WorkerService.Name
+  WorkerTask:
+    Value: !Ref WorkerTask
+  Network:
+    Description: Where a one-off task may run.
+    Value: !Sub 'awsvpcConfiguration={subnets=[${SubnetA},${SubnetB}],securityGroups=[${AppAccess}],assignPublicIp=ENABLED}'
+  Database:
+    Value: !Ref Database
+  ScalingJob:
+    Value: !Ref ScalingJob
   Url:
     Value: !Sub 'https://${Site.DomainName}'
   Bucket:
