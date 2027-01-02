@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     qwen_model: str = "qwen-plus"
     qwen_vl_model: str = "qwen-vl-max"
     qwen_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    # On AWS: a Bedrock model used with the machine's own role, so no key is stored anywhere.
+    bedrock_model: str | None = None
     frontend_origin: str = "http://localhost:5173"
     backend_public_url: str = "http://localhost:8000"
     max_upload_mb: int = 25

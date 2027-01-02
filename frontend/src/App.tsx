@@ -23,6 +23,7 @@ import {
   Table2,
   UploadCloud,
   X,
+  BarChart3,
 } from "lucide-react";
 import { ChartCard } from "./components/ChartCard";
 import { LiveDatabaseAssistant } from "./components/LiveDatabaseAssistant";
@@ -38,6 +39,7 @@ const workflowSteps = [
   { node: "bi_designer", label: "Design" },
   { node: "render_preview", label: "Render" },
   { node: "bi_evaluator", label: "Evaluate" },
+  { node: "answer_page", label: "Answer" },
   { node: "published", label: "Publish" },
 ];
 
@@ -65,6 +67,7 @@ function AnalysisStudio() {
   const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [aiNote, setAiNote] = useState("");
+  const [details, setDetails] = useState(false);
   const [demo, setDemo] = useState(false);
 
   useEffect(() => {
@@ -241,6 +244,7 @@ function AnalysisStudio() {
   }
 
   function newAnalysis() {
+    setDetails(false);
     setDashboard(null);
     setDashboardId(null);
     setWorkflowRun(null);
@@ -381,6 +385,7 @@ function AnalysisStudio() {
 
   const primary = dashboard.theme.primary || "#111827";
   const accent = dashboard.theme.accent || "#00ADEF";
+  const showAnswer = Boolean(dashboard.answer && dashboardId && !details);
   return (
     <div
       className="product-shell report-mode"
@@ -392,11 +397,16 @@ function AnalysisStudio() {
       <AppHeader
         status={loading ? "Agents working" : dashboard.workflow_status.replace(/_/g, " ")}
       >
+        {dashboard.answer && (
+          <button className="header-action" onClick={() => setDetails(!details)} aria-label={details ? "Show the answer" : "Show all charts"}>
+            {details ? <Sparkles size={15} /> : <BarChart3 size={15} />} {details ? "Show the answer" : "Show all charts"}
+          </button>
+        )}
         <button className="header-action" onClick={newAnalysis}>
           <RefreshCw size={15} /> New analysis
         </button>
         {dashboardId && (
-          <a className="header-action primary-action" href={api.downloadUrl(dashboardId)} download>
+          <a className="header-action primary-action" href={showAnswer ? api.answerUrl(dashboardId, true) : api.downloadUrl(dashboardId)} download>
             <Download size={15} /> Download HTML
           </a>
         )}
@@ -410,6 +420,8 @@ function AnalysisStudio() {
 
       <main className="report-page">
         {aiNote && <p className="ai-note" role="status">{aiNote}</p>}
+        {showAnswer && <iframe className="answer-page" title={dashboard.answer!.question} src={api.answerUrl(dashboardId!)} sandbox="allow-scripts" />}
+        {!showAnswer && <>
         <header className="report-titlebar">
           <div className="company-lockup">
             {dashboard.logo_url ? (
@@ -511,6 +523,7 @@ function AnalysisStudio() {
           </div>
 
         </section>
+        </>}
       </main>
       <button className="copilot-launch" onClick={() => setCopilotOpen(true)} aria-label="Open dashboard copilot">
         <span><Sparkles size={17} /></span>

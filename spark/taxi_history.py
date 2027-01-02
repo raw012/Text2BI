@@ -69,7 +69,8 @@ def main():
     parser.add_argument("--zones", required=True, help="The official taxi_zone_lookup.csv")
     parser.add_argument("--output", required=True, help="New folder for the CSV file")
     args, _ = parser.parse_known_args()
-    spark = SparkSession.builder.appName("text2bi-taxi-history").getOrCreate()
+    # The files hold New York clock times without a zone. UTC has no clock changes, so trip lengths stay right.
+    spark = SparkSession.builder.appName("text2bi-taxi-history").config("spark.sql.session.timeZone", "UTC").getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")
     zones = spark.read.csv(args.zones, header=True).select(
         F.col("LocationID").cast("int").alias("zone"), area(F.col("Borough"), F.col("Zone"), F.col("service_zone")).alias("area"))

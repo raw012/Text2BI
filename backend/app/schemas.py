@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 Severity = Literal["low", "medium", "high"]
@@ -183,6 +183,16 @@ class KPIDefinition(BaseModel):
     supported: bool = True
     missing_fields: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def take_from_formula(cls, value: Any) -> Any:
+        """An AI that fills in the formula often leaves the same facts out here."""
+        top = (value.get("formula") or {}).get("numerator") if isinstance(value, dict) and isinstance(value.get("formula"), dict) else None
+        if isinstance(top, dict):
+            value = {**value, **{key: top.get(key) for key in ("table_id", "field", "aggregation") if not value.get(key) and top.get(key)}}
+            value["required_fields"] = value.get("required_fields") or [value.get("field")]
+        return value
+
 
 class KPIComputationResult(BaseModel):
     kpi_id: str
@@ -272,6 +282,42 @@ class EvaluationResult(BaseModel):
     ]
 
 
+class AnswerGroup(BaseModel):
+    name: str
+    values: list[str]
+
+
+class AnswerPlan(BaseModel):
+    """What a one-page answer shows. It holds columns and words, never numbers."""
+    question: str
+    emphasis: str = ""
+    scene: Literal["none", "new_york"] = "none"
+    table_id: str
+    measure: str
+    divide_by: str | None = None
+    aggregation: Literal["sum", "avg"] = "sum"
+    measure_name: str = ""
+    total_name: str = ""
+    unit: str = ""
+    per: str = ""
+    volume: str | None = None
+    volume_name: str = ""
+    where: str
+    where_name: str = ""
+    when: str
+    when_name: str = ""
+    date: str | None = None
+    year: str | None = None
+    month: str | None = None
+    split: str | None = None
+    labels: dict[str, str] = Field(default_factory=dict)
+    groups: list[AnswerGroup] = Field(default_factory=list)
+    say_best: str = ""
+    say_most: str = ""
+    say_split: str = ""
+    say_low: str = ""
+
+
 class DashboardSchema(BaseModel):
     version: str = "2.1"
     revision: int = Field(default=1, ge=1)
@@ -285,6 +331,7 @@ class DashboardSchema(BaseModel):
     filters: list[FilterSchema]
     components: list[ComponentSchema]
     insights: list[InsightSchema] = Field(default_factory=list)
+    answer: AnswerPlan | None = None
     evaluation: EvaluationResult | None = None
     workflow_status: WorkflowStatus = "draft"
     quality_score: int = Field(default=0, ge=0, le=100)

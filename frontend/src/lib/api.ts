@@ -245,6 +245,9 @@ export const api = {
   downloadUrl(dashboardId: number) {
     return `${API_URL}/dashboards/${dashboardId}/download`;
   },
+  answerUrl(dashboardId: number, download = false) {
+    return `${API_URL}/dashboards/${dashboardId}/answer${download ? "?download=true" : ""}`;
+  },
   query(datasetId: number, query: Dashboard["components"][number]["query"], filters: Record<string, string> = {}) {
     const params = new URLSearchParams({
       dataset_id: String(datasetId),

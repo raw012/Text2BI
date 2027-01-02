@@ -305,6 +305,10 @@ Resources:
               - Effect: Allow
                 Action: [secretsmanager:CreateSecret, secretsmanager:GetSecretValue, secretsmanager:DeleteSecret]
                 Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:text2bi/connectors/*'
+              # One AI model, without a stored key.
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/openai.gpt-oss-120b-1:0'
   WebTask:
     Type: AWS::ECS::TaskDefinition
     Properties:
@@ -329,6 +333,8 @@ Resources:
             - {Name: TRUST_PROXY, Value: 'true'}
             - {Name: LIVE_CONNECTION_SECRET_PREFIX, Value: text2bi/connectors}
             - {Name: AWS_DEFAULT_REGION, Value: !Ref AWS::Region}
+            - {Name: BEDROCK_MODEL, Value: 'openai.gpt-oss-120b-1:0'}
+            - {Name: SHARED_DAILY_TOKENS, Value: '300000'}
           Secrets:
             - {Name: DB_PASSWORD, ValueFrom: !Sub '${Database.MasterUserSecret.SecretArn}:password::'}
             - {Name: AI_KEY_ENCRYPTION, ValueFrom: !Ref AiKeySecret}
@@ -379,6 +385,8 @@ Resources:
             - {Name: TRUST_PROXY, Value: 'true'}
             - {Name: LIVE_CONNECTION_SECRET_PREFIX, Value: text2bi/connectors}
             - {Name: AWS_DEFAULT_REGION, Value: !Ref AWS::Region}
+            - {Name: BEDROCK_MODEL, Value: 'openai.gpt-oss-120b-1:0'}
+            - {Name: SHARED_DAILY_TOKENS, Value: '300000'}
           Secrets:
             - {Name: DB_PASSWORD, ValueFrom: !Sub '${Database.MasterUserSecret.SecretArn}:password::'}
             - {Name: AI_KEY_ENCRYPTION, ValueFrom: !Ref AiKeySecret}

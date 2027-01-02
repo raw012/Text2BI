@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import logging
 import time
@@ -18,6 +20,7 @@ from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from .agent_tools.answer import render_answer
 from .agent_tools.dashboard import prepare_dashboard_for_display, render_dashboard
 from .agents.workflow import dashboard_workflow
 from .config import settings
@@ -1236,6 +1239,33 @@ def download_dashboard(
         media_type="text/html",
         headers={"Content-Disposition": f'attachment; filename="{safe_name or "dashboard"}.html"'},
     )
+
+
+@private.get("/dashboards/{dashboard_id}/answer")
+def answer_page(
+    dashboard_id: int,
+    download: bool = False,
+    db: Session = Depends(get_db, scope="function"),
+    user: User = Depends(current_user),
+):
+    """The one-page answer. It runs in a sandbox, so its script can reach neither the account nor the network."""
+    record = owned(db, Dashboard, dashboard_id, user, "Dashboard")
+    dataset = db.get(Dataset, record.dataset_id)
+    if not dataset:
+        raise HTTPException(404, "Dataset not found.")
+    try:
+        page = render_answer(DashboardSchema.model_validate(record.schema).answer, read_dataset_tables(dataset.file_path))
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    script = base64.b64encode(hashlib.sha256(page.rsplit("<script>", 1)[1].split("</script>", 1)[0].encode()).digest()).decode()
+    headers = {
+        "Content-Security-Policy": f"sandbox allow-scripts; default-src 'none'; script-src 'sha256-{script}'; style-src 'unsafe-inline'; "
+        f"base-uri 'none'; form-action 'none'; frame-ancestors 'self' {' '.join(allowed_origins())}",
+        "X-Frame-Options": "SAMEORIGIN",
+    }
+    if download:
+        headers["Content-Disposition"] = 'attachment; filename="answer.html"'
+    return Response(page, media_type="text/html", headers=headers)
 
 
 @private.post("/modify_dashboard", response_model=GenerateDashboardResponse)

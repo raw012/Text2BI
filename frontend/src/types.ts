@@ -155,6 +155,7 @@ export interface Dashboard {
     component_id: string;
     evidence: Record<string, unknown>;
   }>;
+  answer?: { question: string } | null;
   evaluation?: EvaluationResult;
   workflow_status: WorkflowStatus;
   quality_score: number;

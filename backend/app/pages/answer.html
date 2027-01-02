@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Text2BI</title>
+<style>
+*{box-sizing:border-box;margin:0}
+:root{--ink:#172033;--grey:#55607a;--blue:#1d5fc4;--night:#0d2850}
+body{width:1600px;height:1060px;background:#d3dff0;color:var(--ink);font:14px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;font-variant-numeric:tabular-nums;display:grid;grid-template-rows:168px 1fr;overflow-x:hidden}
+header{background:var(--night);color:#fff;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:40px;padding:0 28px}
+h1{position:relative;max-width:1080px;font-size:60px;line-height:1.02;font-weight:700;letter-spacing:-.04em;text-wrap:balance}h1 em{font-style:normal;color:#7db2ff}
+#sky{position:absolute;right:0;bottom:0;width:900px;height:135px}
+nav{position:relative;flex:none;width:416px;display:flex;gap:14px}label{flex:1;min-width:0;color:#b9cdec;font-size:13px}label:last-child{flex:1.25}
+select{display:block;width:100%;height:38px;margin-top:5px;padding:0 10px;font:600 14px -apple-system,"Helvetica Neue",Arial,sans-serif;color:var(--night);background:#fff;border:0;border-radius:6px}select:focus-visible{outline:3px solid #7db2ff}
+main{min-height:0;padding:24px 28px 28px;display:grid;grid-template-columns:repeat(12,1fr) 416px;grid-template-rows:104px minmax(0,1fr) 250px;gap:16px}
+.card{min-width:0;min-height:0;background:#fff;border-radius:8px;padding:18px 22px;display:flex;flex-direction:column}.card h2{font-size:16px;font-weight:600}.wide{grid-column:span 8}.side{grid-column:span 4}
+#kpis{grid-column:1/13;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:16px}
+.kpi{justify-content:center;color:var(--grey);padding:14px 18px}.kpi p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.kpi div{display:flex;align-items:baseline;gap:10px;margin-top:2px;white-space:nowrap}.kpi b{font-size:30px;font-weight:600;letter-spacing:-.7px;color:var(--ink)}.up{color:#157347}.down{color:#b3362b}
+.key{grid-column:13;grid-row:1;justify-content:center;padding:0 26px;background:var(--blue);color:#fff}.key h2{font-size:34px;font-weight:700;letter-spacing:-.8px}
+#insights{grid-column:13;grid-row:2/4;padding:4px 26px;display:grid;grid-auto-rows:1fr}
+#insights>div{display:grid;grid-template-columns:96px 1fr;gap:16px;align-items:center;border-top:1px solid #dfe4ec}#insights>div:first-child{border:0}
+#insights b{display:block;font-size:36px;line-height:1;font-weight:700;letter-spacing:-1.2px;color:var(--blue)}#insights small,#insights p{font-size:15px;color:#45597c}#insights small{display:block;margin-top:6px}#insights p{margin-top:7px}
+#insights h3{font-size:21px;line-height:1.25;font-weight:600;letter-spacing:-.2px}#insights h3 span{color:var(--blue);white-space:nowrap}
+#heat{flex:1;min-height:0;display:grid;gap:2px;margin-top:14px}#heat div{display:flex;align-items:center;justify-content:center;font-size:15px;min-width:0}#heat .name{justify-content:flex-start;font-size:14px}#heat .tick{align-items:flex-end;font-size:13px;color:var(--grey);white-space:nowrap;overflow:hidden}#heat .frame{border:3px solid #12305f;border-radius:4px;margin:-3px;pointer-events:none}
+#places{flex:1;display:grid;grid-template-columns:max-content 1fr max-content;column-gap:14px;align-items:center;margin-top:14px}#places i{display:block;height:16px;border-radius:0 3px 3px 0}#places b{text-align:right;font-weight:600}
+.card svg{flex:1;width:100%;min-height:0;margin-top:10px}text{font:13px -apple-system,"Helvetica Neue",Arial,sans-serif;fill:var(--grey)}.strong{fill:var(--ink);font-weight:600}
+@media(max-width:900px){body{width:auto;height:auto;display:block}header{display:block;padding:24px 18px}h1{font-size:34px!important}nav{width:auto;margin-top:18px}#sky{opacity:.5}main{display:flex;flex-direction:column;padding:16px;gap:12px}#kpis{grid-auto-flow:row;grid-template-columns:1fr 1fr;gap:12px}.kpi div{flex-wrap:wrap;gap:0 8px}.key{order:1;padding:16px 22px}#insights{order:2;padding:0 20px}#insights>div{padding:18px 0}.wide,.side{order:3}#heat{grid-auto-rows:36px;overflow-x:auto}#heat div{font-size:12px!important}.card svg{min-height:170px}#places{row-gap:12px}}
+</style>
+</head>
+<body>
+<header><svg id="sky" viewBox="0 0 1000 150" preserveAspectRatio="xMaxYMax slice" aria-hidden="true"></svg><h1 id="question"></h1><nav id="filters"></nav></header>
+<main>
+<div id="kpis"></div>
+<div class="card key"><h2>Key insights</h2></div><div class="card" id="insights"></div>
+<div class="card wide"><h2 id="t1"></h2><div id="heat"></div></div><div class="card side"><h2 id="t2"></h2><div id="places"></div></div>
+<div class="card wide"><h2 id="t3"></h2><svg id="lines" viewBox="0 0 760 190" role="img"></svg></div><div class="card side"><h2 id="t4"></h2><svg id="bars" viewBox="0 0 340 190" role="img"></svg></div>
+</main>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>/*LOGIC*/
+const data = JSON.parse(document.getElementById("data").textContent), page = answer(data), { plan, lists } = data;
+const $ = (id) => document.getElementById(id), BLUE = "#1d5fc4", PALE = "#c5cfde", GREY = "#8896ad";
+// Names come from the data and words from the AI, so nothing is put in the page unescaped.
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const mix = (p) => `rgb(${[236, 241, 249].map((x, i) => Math.round(x + ([24, 82, 172][i] - x) * p))})`;
+const lower = (v) => v.toLowerCase(), many = lists.year.length > 1, dayless = lists.split.length < 2;
+
+const end = plan.emphasis, start = plan.question.slice(0, plan.question.length - end.length);
+$("question").innerHTML = esc(start) + (end ? `<em>${esc(end)}</em>` : "");
+document.title = plan.question;
+const pick = (id, name, options, value) => `<label>${esc(name)}<select id="${id}">${options.map(([v, t]) => `<option value="${v}"${v === value ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+const years = lists.year.map((y, i) => [i, y]).reverse();
+$("filters").innerHTML = (many ? pick("Y", "Year", years, page.last) + pick("C", "Compare with", years, page.last - 1) : "")
+  + (dayless ? "" : pick("D", plan.split, [[-1, "All"], ...lists.split.map((s, i) => [i, page.label(s)])], -1));
+if (plan.scene === "new_york") {
+  const tall = [40, 62, 50, 78, 58, 92, 70, 54, 104, 82, 66, 96, 0, 88, 60, 112, 76, 98, 64, 84, 120, 72, 90, 56, 102, 68, 80, 48, 94, 60, 74, 52];
+  $("sky").innerHTML = tall.map((h, i) => h ? `<rect x="${i * 31.3}" y="${150 - h}" width="${i % 3 ? 31.4 : 26}" height="${h}" fill="${i % 2 ? "#16386b" : "#12315f"}"/>` : '<path d="M376 150V62h6V40h5V22h2V4h2v18h2v18h5v22h7v88z" fill="#1c447f"/>').join("");
+}
+
+function draw() {
+  const Y = many ? +$("Y").value : 0;
+  if (many && +$("C").value === Y) $("C").value = Y ? Y - 1 : 1;
+  const C = many ? +$("C").value : -1, v = page.view(Y, C, dayless ? -1 : +$("D").value), money = (x) => esc(page.short(x, true)), m = plan.measure_name;
+  $("kpis").innerHTML = v.kpis.map((k) => `<div class="card kpi"><p>${esc(k.name)}</p><div><b>${esc(k.value)}</b>${k.change === null ? "" : `<span class="${k.change < 0 ? "down" : "up"}">${k.change < 0 ? "▼" : "▲"} ${Math.abs(k.change * 100).toFixed(1)}% vs ${esc(lists.year[C])}</span>`}</div></div>`).join("");
+  $("insights").innerHTML = v.insights.map((x) => `<div><div><b>${esc(x.value)}</b><small>${esc(x.unit)}</small></div><div><h3>${esc(x.text)}${x.time ? ` <span>${esc(x.time)}</span>` : ""}</h3><p>${esc(x.note)}</p></div></div>`).join("");
+
+  const where = lower(plan.where_name || plan.where), when = lower(plan.when_name || "time");
+  $("t1").textContent = `${m} by ${where} and ${when}`; $("t2").textContent = `${m} by ${where}`;
+  const cells = v.heat.flatMap((r) => r.cells).filter((x) => x !== null), low = Math.min(...cells), high = Math.max(...cells), n = v.columns.length;
+  $("heat").style.cssText = `grid-template-columns:130px repeat(${n},minmax(0,1fr));grid-template-rows:repeat(${v.heat.length},minmax(0,1fr)) 26px`;
+  const marked = (r, j) => v.run && v.group.has(r.i) && j >= v.run[0] && j <= v.run[1];
+  const inFront = v.run && [...v.heat].slice(0, v.group.size).every((r) => v.group.has(r.i));
+  $("heat").innerHTML = v.heat.map((r, i) => `<div class="name" style="grid-column:1;grid-row:${i + 1}">${esc(lists.where[r.i])}</div>` + r.cells.map((x, j) => {
+    const at = `grid-column:${j + 2};grid-row:${i + 1};`, p = x === null || high === low ? 0 : ((x - low) / (high - low)) ** 1.3;
+    return x === null ? `<div style="${at}background:#f8f9fb;color:#55607a" title="Too few records">–</div>` : `<div style="${at}background:${mix(p)};color:${p > 0.56 ? "#fff" : "#172033"};${marked(r, j) ? "font-weight:700;font-size:17px" : ""}">${money(x)}</div>`;
+  }).join("")).join("") + (inFront ? `<div class="frame" style="grid-column:${v.run[0] + 2}/${v.run[1] + 3};grid-row:1/${v.group.size + 1}"></div>` : "")
+    + v.columns.map((t, j) => `<div class="tick" style="grid-column:${j + 2};grid-row:${v.heat.length + 1}">${esc(t)}</div>`).join("");
+  const longest = Math.max(...v.heat.map((r) => r.value), 0) || 1;
+  $("places").innerHTML = v.heat.map((r) => `<span>${esc(lists.where[r.i])}</span><i style="width:${Math.max(0, r.value) / longest * 100}%;background:${v.group.has(r.i) ? BLUE : PALE}"></i><b>${money(r.value)}</b>`).join("");
+
+  const L = v.lines;
+  $("lines").closest(".card").hidden = !L;
+  if (L) {
+    $("t3").textContent = `${m}${/^\d/.test(L.title) ? "," : ""} ${L.title}`;
+    const all = L.series.flatMap((s) => s.values), size = Math.max(...all) || 1, raw = size / 3, unit = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 4, 5, 10].find((k) => k * unit >= raw) * unit;
+    const base = Math.floor(Math.min(...all) / step) * step, top = Math.ceil(size / step) * step || 1, last = L.names.length - 1;
+    const X = (i) => 52 + i * 578 / last, V = (x) => 162 - (x - base) / (top - base || 1) * 146, ticks = []; for (let t = base; t <= top + step / 9; t += step) ticks.push(t);
+    const ends = L.series.map((s) => V(s.values[last])); if (ends.length > 1 && Math.abs(ends[0] - ends[1]) < 16) { const up = ends[0] <= ends[1] ? 0 : 1; ends[up] -= 8; ends[1 - up] += 8; }
+    const skip = Math.ceil(L.names.length / 15);
+    $("lines").innerHTML = ticks.map((t) => `<line x1="52" x2="${X(last)}" y1="${V(t)}" y2="${V(t)}" stroke="#e5e9f0"/><text x="0" y="${V(t) + 4}">${money(t)}</text>`).join("")
+      + (L.mark < 0 ? "" : `<line x1="${X(L.mark)}" x2="${X(L.mark)}" y1="10" y2="166" stroke="${GREY}" stroke-dasharray="3 3"/>`)
+      + L.names.map((name, i) => i % skip ? "" : `<text class="${i === L.mark ? "strong" : ""}" x="${X(i)}" y="186" text-anchor="middle">${esc(name)}</text>`).join("")
+      + [...L.series.entries()].reverse().map(([k, s]) => { const c = s.main ? BLUE : GREY; return `<polyline points="${s.values.map((x, i) => X(i) + "," + V(x))}" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/>${L.mark < 0 ? "" : `<circle cx="${X(L.mark)}" cy="${V(s.values[L.mark])}" r="4.5" fill="${c}"/>`}<text class="strong" x="${X(last) + 12}" y="${ends[k] + 4}">${esc(s.name.replace(/^the /, "").replace(/^./, (x) => x.toUpperCase()).slice(0, 17))}</text>`; }).join("");
+  }
+  const B = v.bars, most = Math.max(...B.values), w = 340 / B.names.length, wide = B.names.length < 9;
+  $("t4").textContent = `${m} by ${lower(B.title)}`;
+  $("bars").innerHTML = B.values.map((x, i) => { const h = Math.max(0, x) / (most || 1) * 135, mid = i * w + w * 0.4; return `<rect x="${i * w}" y="${162 - h}" width="${w * 0.8}" height="${h}" rx="2" fill="${x === most ? BLUE : PALE}"/><text x="${mid}" y="184" text-anchor="middle">${esc(B.names[i].slice(0, wide ? Math.floor(w / 7) : 1))}</text><text class="${x === most ? "strong" : ""}" x="${mid}" y="${155 - h}" text-anchor="middle">${wide ? money(x) : esc(page.short(x))}</text>`; }).join("");
+}
+document.querySelectorAll("select").forEach((s) => s.addEventListener("change", draw));
+function fit() {
+  const small = innerWidth <= 900;
+  document.body.style.zoom = small ? 1 : innerWidth / 1600;
+  const h = $("question"); let size = 60;
+  h.style.fontSize = size + "px";
+  while (!small && size > 30 && h.offsetHeight > 136) h.style.fontSize = (size -= 2) + "px";
+  const words = document.createRange(); words.selectNodeContents(h);  // the skyline starts where the title ends
+  const box = h.getBoundingClientRect(), share = (words.getBoundingClientRect().right - box.left) / (box.width || 1);
+  $("sky").style.width = small ? "" : Math.min(900, Math.max(420, 1540 - share * h.offsetWidth)) + "px";
+}
+addEventListener("resize", fit); fit(); draw();
+</script>
+</body>
+</html>
