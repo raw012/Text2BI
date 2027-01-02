@@ -504,6 +504,9 @@ Resources:
                 Action: [s3:GetObject, s3:ListBucket, s3:GetBucketLocation]
                 Resource: [!GetAtt Files.Arn, !Sub '${Files.Arn}/spark/*']
               - Effect: Allow
+                Action: [s3:PutObject, s3:DeleteObject]
+                Resource: !Sub '${Files.Arn}/spark/output/*'
+              - Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource: !GetAtt Database.MasterUserSecret.SecretArn
               - Effect: Allow
@@ -569,7 +572,30 @@ Resources:
       DefaultArguments:
         '--job-language': python
         '--input': !Sub 's3://${Files}/spark/trips/'
+  # Turns 14 years of trips into one small table for a dashboard.
+  HistoryJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub '${AWS::StackName}-history'
+      Role: !GetAtt SparkRole.Arn
+      GlueVersion: '5.1'
+      WorkerType: G.1X
+      NumberOfWorkers: 9
+      Timeout: 30
+      MaxRetries: 0
+      ExecutionProperty: {MaxConcurrentRuns: 1}
+      Command:
+        Name: glueetl
+        PythonVersion: '3'
+        ScriptLocation: !Sub 's3://${Files}/spark/taxi_history.py'
+      DefaultArguments:
+        '--job-language': python
+        '--input': !Sub 's3://${Files}/spark/trips/'
+        '--zones': !Sub 's3://${Files}/spark/zones.csv'
+        '--output': !Sub 's3://${Files}/spark/output/taxi_history'
 Outputs:
+  HistoryJob:
+    Value: !Ref HistoryJob
   Cluster:
     Value: !Ref Cluster
   WebService:
