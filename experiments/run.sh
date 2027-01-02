@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: experiments/run.sh spark-scaling | user-scaling
+# Usage: experiments/run.sh history | spark-scaling | user-scaling
 # Measures a running AWS demo with different numbers of machines. Prints one RESULT line per measurement.
 # With SITE and PEOPLE set, user-scaling measures that site once instead, without AWS.
 set -euo pipefail
@@ -21,9 +21,29 @@ fetch() { # month like 2011-01
   aws s3 mv --quiet "$work/$file" "s3://$bucket/spark/trips/${1%-*}/$file"
 }
 
-spark_run() { # working machines. One more machine directs the work.
+copy_trips() {
+  [ "$(aws s3 ls --recursive "s3://$bucket/spark/trips/" | wc -l)" -ge 168 ] && return
+  export bucket work source_url
+  export -f fetch
+  echo "Copying 14 years of public taxi files."
+  for year in $(seq 2011 2024); do printf "$year-%02d\n" $(seq 1 12); done | xargs -P 6 -I{} bash -c 'set -e; fetch {}'
+  aws s3 ls --recursive --summarize "s3://$bucket/spark/trips/" | tail -2
+}
+
+history() { # 8 machines do the work, one directs it
+  outputs
+  bucket="$(output Bucket)" job="$(output HistoryJob)"
+  copy_trips
+  curl -sSf "${source_url%/*}/misc/taxi_zone_lookup.csv" | aws s3 cp --quiet - "s3://$bucket/spark/zones.csv"
+  aws s3 cp --quiet "$root/spark/taxi_history.py" "s3://$bucket/spark/taxi_history.py"
+  spark_run 8 30
+  aws s3 cp --quiet --recursive --exclude '*' --include '*.csv' "s3://$bucket/spark/output/taxi_history/" "$work/history/"
+  wc -lc "$work"/history/*.csv
+}
+
+spark_run() { # working machines, minutes. One more machine directs the work.
   local id state
-  id="$(aws glue start-job-run --job-name "$job" --number-of-workers "$(($1 + 1))" --worker-type G.1X --timeout 45 \
+  id="$(aws glue start-job-run --job-name "$job" --number-of-workers "$(($1 + 1))" --worker-type G.1X --timeout "${2:-75}" \
     --arguments "{\"--machines\":\"$1\"}" --query JobRunId --output text)"
   while state="$(aws glue get-job-run --job-name "$job" --run-id "$id" --query JobRun.JobRunState --output text)"; do
     case "$state" in SUCCEEDED|FAILED|ERROR|TIMEOUT|STOPPED|EXPIRED) break ;; esac
@@ -43,11 +63,7 @@ spark_run() { # working machines. One more machine directs the work.
 spark_scaling() {
   outputs
   bucket="$(output Bucket)" job="$(output ScalingJob)"
-  export bucket work source_url
-  export -f fetch
-  echo "Copying 14 years of public taxi files."
-  for year in $(seq 2011 2024); do printf "$year-%02d\n" $(seq 1 12); done | xargs -P 6 -I{} bash -c 'set -e; fetch {}'
-  aws s3 ls --recursive --summarize "s3://$bucket/spark/trips/" | tail -2
+  copy_trips
   aws s3 cp --quiet "$root/experiments/spark_scaling.py" "s3://$bucket/spark/spark_scaling.py"
   local pids=() failed=0
   for machines in 1 2 4 8; do spark_run "$machines" & pids+=($!); done
@@ -126,6 +142,7 @@ user_scaling() {
 }
 
 case "${1:-}" in
+  history) history ;;
   spark-scaling) spark_scaling ;;
   user-scaling) user_scaling ;;
   *) sed -n '2,4p' "$0" >&2; exit 2 ;;
