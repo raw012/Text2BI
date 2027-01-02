@@ -497,7 +497,7 @@ def _ai_settings(db: Session, user: User) -> dict:
 
 
 @private.get("/ai_settings")
-def ai_settings(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def ai_settings(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     return _ai_settings(db, user)
 
 
@@ -511,7 +511,7 @@ def ai_models(payload: AiKeyCheck, user: User = Depends(current_user)):
 
 
 @private.put("/ai_settings")
-def save_ai_key(payload: AiKeyChoice, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def save_ai_key(payload: AiKeyChoice, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     try:
         ai_access.save_key(db, user.id, payload.provider, payload.key.strip(), payload.model.strip())
     except ValueError as exc:
@@ -520,21 +520,21 @@ def save_ai_key(payload: AiKeyChoice, db: Session = Depends(get_db), user: User 
 
 
 @private.delete("/ai_settings")
-def remove_ai_key(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def remove_ai_key(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     db.query(AiKey).filter(AiKey.user_id == user.id).delete()
     db.commit()
     return _ai_settings(db, user)
 
 
 @private.get("/live_connections")
-def list_live_connections(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def list_live_connections(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     records = db.query(LiveConnection).filter(LiveConnection.owner_id == user.id).order_by(LiveConnection.created_at.desc()).all()
     return [{"id": item.id, "name": item.name, "allowed_tables": item.allowed_tables}
             for item in records]
 
 
 @private.post("/live_connections", status_code=201)
-def create_live_connection(payload: LiveConnectionRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def create_live_connection(payload: LiveConnectionRequest, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     if not settings.live_connection_secret_prefix:
         raise HTTPException(503, "Live connection secret storage is not configured.")
     _not_in_demo()
@@ -564,7 +564,7 @@ def create_live_connection(payload: LiveConnectionRequest, db: Session = Depends
 
 
 @private.get("/live_connections/{connection_id}/schema")
-def live_connection_schema(connection_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def live_connection_schema(connection_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     record = owned(db, LiveConnection, connection_id, user, "Live connection")
     try:
         return {"tables": source_schema(load_secret(record.secret_arn), record.allowed_tables)}
@@ -576,7 +576,7 @@ def live_connection_schema(connection_id: int, db: Session = Depends(get_db), us
 def ask_live_connection(
     connection_id: int,
     payload: LiveQuestionRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     record = owned(db, LiveConnection, connection_id, user, "Live connection")
@@ -590,7 +590,7 @@ def ask_live_connection(
 
 
 @private.delete("/live_connections/{connection_id}", status_code=204)
-def remove_live_connection(connection_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def remove_live_connection(connection_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     record = owned(db, LiveConnection, connection_id, user, "Live connection")
     try:
         delete_secret(record.secret_arn)
@@ -602,7 +602,7 @@ def remove_live_connection(connection_id: int, db: Session = Depends(get_db), us
 
 
 @private.get("/datasets", response_model=list[DatasetResponse])
-def list_datasets(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def list_datasets(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     records = db.query(Dataset).filter(Dataset.owner_id == user.id).order_by(Dataset.created_at.desc()).all()
     seen: set[str] = set()
     unique: list[Dataset] = []
@@ -616,7 +616,7 @@ def list_datasets(db: Session = Depends(get_db), user: User = Depends(current_us
 
 
 @private.get("/datasets/{dataset_id}", response_model=DatasetResponse)
-def get_dataset(dataset_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_dataset(dataset_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     dataset = owned(db, Dataset, dataset_id, user, "Dataset")
     return dataset
 
@@ -626,7 +626,7 @@ def preview_dataset(
     dataset_id: int,
     table_id: str | None = None,
     limit: int = Query(default=25, ge=1, le=100),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     dataset = owned(db, Dataset, dataset_id, user, "Dataset")
@@ -646,7 +646,7 @@ def preview_dataset(
 
 
 @private.get("/datasets/{dataset_id}/understanding")
-def understand_dataset(dataset_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def understand_dataset(dataset_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     """What was measured about the data, and what the AI thinks it means once it has looked."""
     dataset = owned(db, Dataset, dataset_id, user, "Dataset")
     spec = saved.load(saved.analysis_key(dataset.id, dataset.file_path))
@@ -700,7 +700,7 @@ def _missing_dashboard_fields(
         if table_id not in tables or field not in tables[table_id].columns
     ]
 @private.get("/datasets/{dataset_id}/versions")
-def dataset_versions(dataset_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def dataset_versions(dataset_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     owned(db, Dataset, dataset_id, user, "Dataset")
     versions = (
         db.query(DatasetVersion)
@@ -726,7 +726,7 @@ def dataset_versions(dataset_id: int, db: Session = Depends(get_db), user: User 
 @private.post("/upload_dataset", response_model=DatasetResponse)
 async def upload_dataset(
     files: list[UploadFile] = File(...),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     _check_room(db, user)
@@ -813,7 +813,7 @@ async def upload_dataset(
 
 
 @private.post("/connect_database", response_model=DatasetResponse)
-def connect_database(payload: DatabaseImportRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def connect_database(payload: DatabaseImportRequest, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     """Import a governed snapshot from one database table without storing credentials."""
     _not_in_demo()
     connections.use(str(user.id))
@@ -908,7 +908,7 @@ def _import_table(payload: DatabaseImportRequest, parsed: URL, db: Session, user
 @private.post("/datasets/connect_curated_tlc", response_model=DatasetResponse)
 def connect_curated_tlc(
     table: str = Query(default="tlc_daily", pattern="^(tlc_daily|tlc_pickup_zone)$"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     """Register a small Spark-curated serving table using server-side credentials."""
@@ -925,7 +925,7 @@ def connect_curated_tlc(
 
 
 @private.post("/datasets/sample", response_model=DatasetResponse)
-async def add_sample_dataset(db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def add_sample_dataset(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     """Add the made-up furniture sales data, so people can try the app without a file."""
     with saved.SAMPLE.open("rb") as content:
         return await upload_dataset([UploadFile(content, filename="Sample furniture sales.csv")], db, user)
@@ -935,7 +935,7 @@ async def add_sample_dataset(db: Session = Depends(get_db), user: User = Depends
 async def replace_dataset(
     dataset_id: int,
     files: list[UploadFile] = File(...),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     dataset = owned(db, Dataset, dataset_id, user, "Dataset")
@@ -1020,7 +1020,7 @@ async def upload_logo(file: UploadFile = File(...)):
 
 
 @private.post("/generate_dashboard", response_model=GenerateDashboardResponse)
-def generate_dashboard(payload: GenerateDashboardRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def generate_dashboard(payload: GenerateDashboardRequest, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     dataset = owned(db, Dataset, payload.dataset_id, user, "Dataset")
     logo = _checked_logo(payload.logo_url)
     ai_runs.use(str(user.id))
@@ -1046,7 +1046,7 @@ def generate_dashboard(payload: GenerateDashboardRequest, db: Session = Depends(
 
 
 @private.post("/workflow_runs/generate")
-def start_generate_workflow(payload: GenerateDashboardRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def start_generate_workflow(payload: GenerateDashboardRequest, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     owned(db, Dataset, payload.dataset_id, user, "Dataset")
     payload.logo_url = _checked_logo(payload.logo_url)
     return _start_run("generate", user, payload.model_dump(mode="json"))
@@ -1056,7 +1056,7 @@ def start_generate_workflow(payload: GenerateDashboardRequest, db: Session = Dep
 def start_chat_workflow(
     dashboard_id: int,
     payload: ChatRefinementRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     owned(db, Dashboard, dashboard_id, user, "Dashboard")
@@ -1077,7 +1077,7 @@ _streams: Counter[int] = Counter()
 
 
 @private.get("/workflow_runs/{run_id}/events")
-def workflow_run_events(run_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def workflow_run_events(run_id: str, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     """Send each change of a run to the browser as it happens (server-sent events)."""
     owner_id = user.id
     if not get_workflow_run(run_id, owner_id):
@@ -1101,7 +1101,7 @@ def workflow_run_events(run_id: str, db: Session = Depends(get_db), user: User =
 
 
 @private.get("/dashboards/{dashboard_id}", response_model=GenerateDashboardResponse)
-def get_dashboard(dashboard_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_dashboard(dashboard_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     record = owned(db, Dashboard, dashboard_id, user, "Dashboard")
     return {
         "dashboard_id": record.id,
@@ -1112,7 +1112,7 @@ def get_dashboard(dashboard_id: int, db: Session = Depends(get_db), user: User =
 
 
 @private.get("/dashboards")
-def list_dashboards(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def list_dashboards(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     records = db.query(Dashboard).filter(Dashboard.owner_id == user.id).order_by(Dashboard.updated_at.desc()).all()
     seen: set[tuple[int, str]] = set()
     unique: list[Dashboard] = []
@@ -1152,7 +1152,7 @@ def report_templates():
 def refine_with_chat(
     dashboard_id: int,
     payload: ChatRefinementRequest,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     record = owned(db, Dashboard, dashboard_id, user, "Dashboard")
@@ -1194,7 +1194,7 @@ def refine_with_chat(
 
 
 @private.get("/dashboards/{dashboard_id}/messages")
-def dashboard_messages(dashboard_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def dashboard_messages(dashboard_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     owned(db, Dashboard, dashboard_id, user, "Dashboard")
     messages = (
         db.query(DashboardMessage)
@@ -1214,7 +1214,7 @@ def dashboard_messages(dashboard_id: int, db: Session = Depends(get_db), user: U
 def download_dashboard(
     dashboard_id: int,
     template_id: str = Query(default="generic-executive"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     record = owned(db, Dashboard, dashboard_id, user, "Dashboard")
@@ -1239,7 +1239,7 @@ def download_dashboard(
 
 
 @private.post("/modify_dashboard", response_model=GenerateDashboardResponse)
-def modify_dashboard(payload: ModifyDashboardRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def modify_dashboard(payload: ModifyDashboardRequest, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     record = owned(db, Dashboard, payload.dashboard_id, user, "Dashboard")
     if payload.dashboard:
         schema = payload.dashboard
@@ -1262,7 +1262,7 @@ def modify_dashboard(payload: ModifyDashboardRequest, db: Session = Depends(get_
 
 
 @private.post("/generate_insights")
-def generate_insights(payload: InsightsRequest, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def generate_insights(payload: InsightsRequest, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     record = owned(db, Dashboard, payload.dashboard_id, user, "Dashboard")
     return {"dashboard_id": record.id, "insights": record.schema.get("insights", [])}
 
@@ -1278,7 +1278,7 @@ def query_dataset(
     filter_field: list[str] | None = Query(default=None),
     filter_value: list[str] | None = Query(default=None),
     limit: int = Query(12, ge=1, le=100),
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     dataset = owned(db, Dataset, dataset_id, user, "Dataset")
@@ -1317,7 +1317,7 @@ def filter_options(
     dataset_id: int,
     field: str,
     table_id: str = "main",
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     user: User = Depends(current_user),
 ):
     dataset = owned(db, Dataset, dataset_id, user, "Dataset")

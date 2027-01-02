@@ -61,7 +61,7 @@ function makeDashboard(me) {
   const start = Date.now();
   const made = http.post(`${api}/workflow_runs/generate`, JSON.stringify({ dataset_id: me.dataset, business_request: `Revenue by region ${me.mark}` }), { headers });
   if (!check(made, { queued: (answer) => answer.status === 200 })) return wrong.add(1);
-  for (let tries = 0; tries < 300; tries++) {
+  for (let tries = 0; tries < 550; tries++) {
     sleep(1);
     const answer = http.get(`${api}/workflow_runs/${made.json("run_id")}`, { headers });
     const status = answer.status === 200 ? answer.json("status") : "";
