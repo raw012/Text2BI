@@ -14,7 +14,7 @@ exists() { aws cloudformation describe-stacks --stack-name "$1" >/dev/null 2>&1;
 stack() { # name, template, parameters...
   local name="$1" template="$2"; shift 2
   aws cloudformation deploy --stack-name "$name" --template-file "$root/infra/$template" --role-arn "$role" \
-    --no-fail-on-empty-changeset --tags project=text2bi ${1:+--parameter-overrides "$@"} || {
+    --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset --tags project=text2bi ${1:+--parameter-overrides "$@"} || {
     aws cloudformation describe-stack-events --stack-name "$name" \
       --query "StackEvents[?contains(ResourceStatus,'FAILED')].[LogicalResourceId,ResourceStatusReason]" --output text | head -20
     return 1
