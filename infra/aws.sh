@@ -54,7 +54,7 @@ spark() {
   aws s3 cp --quiet "$root/spark/tlc_pipeline.py" "s3://$bucket/spark/tlc_pipeline.py"
   local wheels
   wheels="$(cd "$folder/wheels" && printf "s3://$bucket/spark/wheels/%s," *.whl)"
-  run="$(aws glue start-job-run --job-name "$job" --query JobRunId --output text \
+  run="$(aws glue start-job-run --job-name "$job" --number-of-workers 5 --worker-type G.1X --query JobRunId --output text \
     --arguments "$(python3 -c 'import json,sys; print(json.dumps({"--additional-python-modules": sys.argv[1], "--python-modules-installer-option": "--no-deps"}))' "${wheels%,}")")"
   while state="$(aws glue get-job-run --job-name "$job" --run-id "$run" --query JobRun.JobRunState --output text)"; do
     case "$state" in
@@ -65,7 +65,7 @@ spark() {
     sleep 15
   done
   aws glue get-job-run --job-name "$job" --run-id "$run" --output text \
-    --query "join('',['Spark finished in ',to_string(JobRun.ExecutionTime),' s on ',to_string(JobRun.NumberOfWorkers),' machines'])"
+    --query "join('',['Spark finished in ',to_string(JobRun.ExecutionTime),' s on ',to_string(JobRun.NumberOfWorkers),' machines, one of them directing'])"
   aws logs filter-log-events --log-group-name /aws-glue/jobs/output --log-stream-name-prefix "$run" \
     --query 'events[].message' --output text | grep -oE '\{"[a-z_]+":.*\}' || true
   python3 "$root/infra/check_site.py" "$(output "$app" Url)" --taxi

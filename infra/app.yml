@@ -16,7 +16,8 @@ Parameters:
     Description: AWS's own list of CloudFront addresses in us-east-1.
   SparkWorkers:
     Type: Number
-    Default: 4
+    Default: 5
+    Description: One machine directs the work, the others do it.
     MinValue: 2
     MaxValue: 10
 Resources:
