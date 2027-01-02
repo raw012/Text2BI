@@ -33,7 +33,7 @@ machines took part.
 ## 14 years
 
 `taxi_history.py` reduces every trip from 2011 to 2024 to one table: year, month, weekday or weekend, three-hour block and area. On eight AWS
-machines it read 1,438,340,823 trips in 182 seconds, kept 1,419,206,297 and wrote 21,501 rows. Run it with the `history` action in the
+machines it read 1,438,340,823 trips in 180 seconds, kept 1,419,206,297 and wrote 21,501 rows. Run it with the `history` action in the
 [AWS guide](../infra/README.md). Times for 1 to 8 machines are in the [main README](../README.md#scaling-results).
 
 ## Results
