@@ -232,17 +232,27 @@ Resources:
       AtRestEncryptionEnabled: true
       CacheSubnetGroupName: !Ref QueueSubnets
       SecurityGroupIds: [!Ref DataAccess]
-  AiKeySecret:
-    Type: AWS::SecretsManager::Secret
+  AiKeyLock:
+    Type: AWS::KMS::Key
     DeletionPolicy: Delete
     UpdateReplacePolicy: Delete
     Metadata:
       com.aws.cloudformation.Context:
-        why: The website and worker run on different machines and both must open the AI keys people save.
+        why: Locks the AI keys that people save. It can't be copied out of KMS, so a stolen database or server copy doesn't hold it.
+        must: [Only the app role may lock and unlock, Retain it before keeping real users' keys]
     Properties:
-      Name: !Sub ['text2bi/${AWS::StackName}/${Id}', {Id: !Select [2, !Split ['/', !Ref 'AWS::StackId']]}]
-      Description: Encrypts the AI keys that people save in Text2BI
-      GenerateSecretString: {PasswordLength: 64, ExcludePunctuation: true}
+      Description: Locks the AI keys that people save in Text2BI
+      EnableKeyRotation: true
+      PendingWindowInDays: 7
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountPermissionsDecide
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'}
+            Action: kms:*
+            Resource: '*'
+      Tags: [{Key: project, Value: text2bi}]
   # ---------------------------------------------------------------- app
   Cluster:
     Type: AWS::ECS::Cluster
@@ -281,7 +291,7 @@ Resources:
                 Resource: !GetAtt Logs.Arn
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
-                Resource: [!GetAtt Database.MasterUserSecret.SecretArn, !Ref AiKeySecret]
+                Resource: !GetAtt Database.MasterUserSecret.SecretArn
   AppRole:
     Type: AWS::IAM::Role
     Properties:
@@ -305,6 +315,12 @@ Resources:
               - Effect: Allow
                 Action: [secretsmanager:CreateSecret, secretsmanager:GetSecretValue, secretsmanager:DeleteSecret]
                 Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:text2bi/connectors/*'
+              # Only for AI keys that belong to a Text2BI account.
+              - Effect: Allow
+                Action: [kms:Encrypt, kms:Decrypt]
+                Resource: !GetAtt AiKeyLock.Arn
+                Condition:
+                  StringEquals: {'kms:EncryptionContext:app': text2bi}
               # One AI model, without a stored key.
               - Effect: Allow
                 Action: bedrock:InvokeModel
@@ -335,9 +351,9 @@ Resources:
             - {Name: AWS_DEFAULT_REGION, Value: !Ref AWS::Region}
             - {Name: BEDROCK_MODEL, Value: 'openai.gpt-oss-120b-1:0'}
             - {Name: SHARED_DAILY_TOKENS, Value: '300000'}
+            - {Name: AI_KEY_KMS, Value: !GetAtt AiKeyLock.Arn}
           Secrets:
             - {Name: DB_PASSWORD, ValueFrom: !Sub '${Database.MasterUserSecret.SecretArn}:password::'}
-            - {Name: AI_KEY_ENCRYPTION, ValueFrom: !Ref AiKeySecret}
           HealthCheck:
             Command: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
             StartPeriod: 90
@@ -387,9 +403,9 @@ Resources:
             - {Name: AWS_DEFAULT_REGION, Value: !Ref AWS::Region}
             - {Name: BEDROCK_MODEL, Value: 'openai.gpt-oss-120b-1:0'}
             - {Name: SHARED_DAILY_TOKENS, Value: '300000'}
+            - {Name: AI_KEY_KMS, Value: !GetAtt AiKeyLock.Arn}
           Secrets:
             - {Name: DB_PASSWORD, ValueFrom: !Sub '${Database.MasterUserSecret.SecretArn}:password::'}
-            - {Name: AI_KEY_ENCRYPTION, ValueFrom: !Ref AiKeySecret}
           LogConfiguration:
             LogDriver: awslogs
             Options:

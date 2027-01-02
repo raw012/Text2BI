@@ -45,10 +45,11 @@ six hours (`AWS_KEEP_HOURS`). Budget emails can arrive hours late and don't stop
 
 - GitHub signs in with a token that lasts at most two hours, and only from the `aws` environment of this repository.
 - GitHub can only start CloudFormation for `text2bi-demo` stacks. Roles made by a stack can never exceed `text2bi-boundary`.
+- People's AI keys are locked by a KMS key that only the app may use. KMS also checks whose key it is, and CloudTrail records every use.
 - The database, queue and files are private, encrypted, and unreachable from the internet. The website is reachable only through HTTPS on CloudFront.
   Behind CloudFront, traffic to the load balancer is plain HTTP.
 
 ## Before keeping it
 
 This is a demo. To keep it running, first add your own domain with HTTPS to the load balancer, turn on database backups and deletion protection,
-keep files when the stack is deleted, and run more than one website and worker.
+keep files and the KMS key when the stack is deleted, and run more than one website and worker.

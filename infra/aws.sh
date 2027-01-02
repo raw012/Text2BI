@@ -38,6 +38,19 @@ deploy() {
   push frontend frontend "$frontend" --build-arg VITE_API_URL=/api
   stack "$app" app.yml "BackendImage=$backend:$tag" "FrontendImage=$frontend:$tag"
   python3 "$root/infra/check_site.py" "$(output "$app" Url)"
+  check_keys
+}
+
+check_keys() { # inside the private network, with the same permissions as the app
+  local cluster task code
+  cluster="$(output "$app" Cluster)"
+  task="$(aws ecs run-task --cluster "$cluster" --launch-type FARGATE --task-definition "$(output "$app" WorkerTask)" \
+    --network-configuration "$(output "$app" Network)" --query 'tasks[0].taskArn' --output text \
+    --overrides "$(python3 -c 'import json,sys; print(json.dumps({"containerOverrides":[{"name":"worker","command":["python","-c",open(sys.argv[1]).read()]}]}))' "$root/infra/check_keys.py")")"
+  aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task"
+  code="$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" --query 'tasks[0].containers[0].exitCode' --output text)"
+  [ "$code" = 0 ] || { echo "FAIL  AI keys are not locked as expected ($code). See the worker's log." >&2; return 1; }
+  echo "ok    AI keys are locked by KMS and tied to their owner"
 }
 
 spark() {

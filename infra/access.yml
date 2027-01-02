@@ -57,6 +57,11 @@ Resources:
           - Effect: Allow
             Action: bedrock:InvokeModel
             Resource: !Sub 'arn:${AWS::Partition}:bedrock:us-east-1::foundation-model/openai.gpt-oss-120b-1:0'
+          - Effect: Allow
+            Action: [kms:Encrypt, kms:Decrypt]
+            Resource: !Sub 'arn:${AWS::Partition}:kms:us-east-1:${AWS::AccountId}:key/*'
+            Condition:
+              StringEquals: {aws:ResourceTag/project: text2bi, 'kms:EncryptionContext:app': text2bi}
           # Glue attaches its machines to the private network. These actions have no narrower form.
           - Effect: Allow
             Action:
@@ -135,6 +140,24 @@ Resources:
                 Resource: '*'
                 Condition:
                   StringEquals: {aws:RequestedRegion: us-east-1}
+              # The key that locks people's AI keys.
+              - Effect: Allow
+                Action: [kms:CreateKey, kms:TagResource]
+                Resource: '*'
+                Condition:
+                  StringEquals: {aws:RequestedRegion: us-east-1, aws:RequestTag/project: text2bi}
+              - Effect: Allow
+                Action:
+                  - kms:EnableKeyRotation
+                  - kms:GetKeyPolicy
+                  - kms:GetKeyRotationStatus
+                  - kms:ListResourceTags
+                  - kms:PutKeyPolicy
+                  - kms:ScheduleKeyDeletion
+                  - kms:UpdateKeyDescription
+                Resource: !Sub 'arn:${AWS::Partition}:kms:us-east-1:${AWS::AccountId}:key/*'
+                Condition:
+                  StringEquals: {aws:ResourceTag/project: text2bi}
               - Effect: Allow
                 Action: s3:*
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::text2bi-*'

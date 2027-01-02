@@ -9,9 +9,11 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 
 import httpx
+from botocore.exceptions import BotoCoreError, ClientError
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
@@ -83,6 +85,44 @@ def _bound(user_id: int, text: str) -> bytes:
     return f"{user_id}\n{text}".encode()
 
 
+@lru_cache(maxsize=1)
+def _kms():
+    import boto3
+    from botocore.config import Config
+
+    return boto3.client("kms", config=Config(connect_timeout=5, read_timeout=10))
+
+
+def _owner(user_id: int) -> dict[str, str]:
+    """KMS refuses to unlock a key with another account's number, and writes this number in its log."""
+    return {"app": "text2bi", "user": str(user_id)}
+
+
+def _lock(user_id: int, key: str) -> str:
+    if not settings.ai_key_kms:
+        return _cipher().encrypt(_bound(user_id, key)).decode()
+    try:
+        locked = _kms().encrypt(KeyId=settings.ai_key_kms, Plaintext=key.encode(), EncryptionContext=_owner(user_id))
+    except (BotoCoreError, ClientError) as error:
+        log.error("KMS could not lock an AI key: %s", type(error).__name__)
+        raise ValueError("Your key could not be saved safely, so it was not saved. Try again later.") from None
+    return "kms:" + base64.b64encode(locked["CiphertextBlob"]).decode()
+
+
+def _unlock(user_id: int, secret: str) -> str | None:
+    try:
+        if secret.startswith("kms:"):
+            if not settings.ai_key_kms:
+                raise ValueError("no KMS key")
+            blob = base64.b64decode(secret.removeprefix("kms:"), validate=True)
+            return _kms().decrypt(KeyId=settings.ai_key_kms, CiphertextBlob=blob, EncryptionContext=_owner(user_id))["Plaintext"].decode()
+        owner, _, key = _cipher().decrypt(secret.encode()).decode().partition("\n")
+    except (BotoCoreError, ClientError, InvalidToken, OSError, ValueError) as error:
+        log.error("a stored AI key could not be opened: %s", type(error).__name__)
+        return None
+    return key if owner == str(user_id) else None  # a row copied to another account stays unusable
+
+
 def check_choice(provider: str, key: str, model: str | None = None) -> None:
     if provider not in PROVIDERS:
         raise ValueError("Choose one of the listed AI services.")
@@ -96,7 +136,7 @@ def save_key(db, user_id: int, provider: str, key: str, model: str) -> None:
     check_choice(provider, key, model)
     record = db.get(AiKey, user_id) or AiKey(user_id=user_id)
     record.provider, record.model = provider, model
-    record.secret = _cipher().encrypt(_bound(user_id, key)).decode()
+    record.secret = _lock(user_id, key)
     db.add(record)
     db.commit()
 
@@ -105,12 +145,8 @@ def _own_access(db, user_id: int) -> AiAccess | None:
     record = db.get(AiKey, user_id)
     if not record or record.provider not in PROVIDERS:
         return None
-    try:
-        owner, _, key = _cipher().decrypt(record.secret.encode()).decode().partition("\n")
-    except (InvalidToken, OSError, ValueError):
-        log.error("a stored AI key could not be opened")
-        return None
-    if owner != str(user_id):  # a row copied to another account stays unusable
+    key = _unlock(user_id, record.secret)
+    if not key:
         return None
     return AiAccess(PROVIDERS[record.provider][1], record.model, record.model, key)
 
