@@ -101,7 +101,7 @@ REDIS_URL=redis://localhost:6379/0 python -m app.worker   # in backend, next to 
 
 - A worker reports every few seconds that it is alive. If it is silent for `JOB_STALE_SECONDS` (30), another worker starts the job again from the beginning, up to three times in total.
 - A finished run is recorded in the same database transaction as its dashboard, so a repeated job never makes a second one.
-- Workers and the API must share the database, `UPLOAD_DIR` (or `UPLOAD_BUCKET`) and `AI_KEY_FILE` (or `AI_KEY_ENCRYPTION`).
+- Workers and the API must share the database, `UPLOAD_DIR` (or `UPLOAD_BUCKET`) and `AI_KEY_FILE` (or `AI_KEY_ENCRYPTION`, or the KMS key in `AI_KEY_KMS`).
 - Keep Redis on a private network. It holds requests and results for up to a day, never AI keys.
 
 Docker Compose starts Redis and one worker. To test the queue, set `REDIS_TEST_URL` to an empty Redis.

@@ -12,6 +12,8 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
+from botocore.exceptions import ClientError, EndpointConnectionError
+
 from tests import test_security as base  # sets up the test database first
 from app import security
 from app.config import settings
@@ -119,6 +121,41 @@ class AiAccessTest(unittest.TestCase):
             db.add(AiKey(user_id=ids[1], provider="openai", model="m", secret=db.get(AiKey, ids[0]).secret))
             db.commit()
             self.assertIsNone(ai_access._own_access(db, ids[1]))  # a copied row does not work
+
+    def test_kms_locks_keys_to_their_owner_and_failures_are_safe(self):
+        class Kms:
+            """Like KMS: unlocks only with the context used for locking."""
+            def encrypt(self, KeyId, Plaintext, EncryptionContext):
+                return {"CiphertextBlob": json.dumps([KeyId, EncryptionContext, Plaintext[::-1].decode()]).encode()}
+
+            def decrypt(self, KeyId, CiphertextBlob, EncryptionContext):
+                key, context, text = json.loads(CiphertextBlob)
+                if (key, context) != (KeyId, EncryptionContext):
+                    raise ClientError({"Error": {"Code": "InvalidCiphertextException"}}, "Decrypt")
+                return {"Plaintext": text[::-1].encode()}
+
+        class Broken:
+            def encrypt(self, **_):
+                raise EndpointConnectionError(endpoint_url="kms")
+            decrypt = encrypt
+
+        client, other = self.client("kms"), self.client("kms2")
+        with mock.patch.object(settings, "ai_key_kms", "a-key"), SessionLocal() as db:
+            mine, theirs = (db.query(User).filter(User.email == item.email).one().id for item in (client, other))
+            with mock.patch.object(ai_access, "_kms", Kms):
+                self.assertEqual(self.save(client).status_code, 200)
+                sealed = db.get(AiKey, mine).secret
+                self.assertTrue(sealed.startswith("kms:"))
+                self.assertEqual(ai_access._own_access(db, mine).key, OWN)
+                self.assertIsNone(ai_access._unlock(theirs, sealed))
+                self.assertIsNone(ai_access._unlock(mine, "kms:broken"))
+            with mock.patch.object(ai_access, "_kms", Broken):
+                self.assertIsNone(ai_access._own_access(db, mine))
+                answer = self.save(other)
+                self.assertEqual(answer.status_code, 400)
+                self.assertNotIn(OWN, answer.text)
+                self.assertIsNone(db.get(AiKey, theirs))
+        self.assertIsNone(ai_access._unlock(mine, sealed))  # KMS turned off
 
     def test_own_key_is_used_and_does_not_touch_the_shared_allowance(self):
         client = self.client("own")

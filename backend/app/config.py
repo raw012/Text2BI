@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     ai_key_file: Path = Path("data/ai-key.secret")
     # Used instead of the file when the website and workers run on different machines.
     ai_key_encryption: str | None = None
+    # On AWS: the KMS key that locks people's AI keys. It never leaves KMS, and every use is logged.
+    ai_key_kms: str | None = None
     # Public trial: no database connections, no company-site lookups, and data is deleted after a while.
     hosted_demo: bool = False
     demo_keep_days: int = 7
