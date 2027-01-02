@@ -7,9 +7,10 @@ import time
 from pyspark.sql import SparkSession, functions as F
 
 COLUMNS = {
-    "tpep_pickup_datetime": "timestamp", "PULocationID": "int", "payment_type": "int",
-    "trip_distance": "double", "tip_amount": "double", "total_amount": "double",
+    "tpep_pickup_datetime": "timestamp", "tpep_dropoff_datetime": "timestamp", "PULocationID": "int",
+    "payment_type": "int", "trip_distance": "double", "fare_amount": "double", "tip_amount": "double",
 }
+MEASURES = ("Trips", "Card trips", "Earnings", "Hours with passengers", "Miles")
 
 
 def read_trips(spark, folder):
@@ -28,28 +29,38 @@ def read_trips(spark, folder):
     return parts
 
 
+def area(borough, zone, service):
+    """Airports and the busy part of Manhattan work so differently that they stand on their own."""
+    return (F.when(zone.isin("JFK Airport", "LaGuardia Airport"), zone)
+            .when((borough == "Manhattan") & (service == "Yellow Zone"), "Manhattan core")
+            .when(borough == "Manhattan", "Upper Manhattan")
+            .when(borough.isin("Bronx", "Brooklyn", "Queens"), borough)
+            .otherwise("Other"))  # unknown places, and places with almost no yellow-taxi pickups
+
+
 def summarize(trips, zones):
-    hour = F.hour("tpep_pickup_datetime")
-    time_of_day = (F.when(hour < 6, "Night (0-6)").when(hour < 12, "Morning (6-12)")
-                   .when(hour < 18, "Afternoon (12-18)").otherwise("Evening (18-24)"))
-    payment = F.when(F.col("payment_type") == 1, "Card").when(F.col("payment_type") == 2, "Cash").otherwise("Other")
+    pickup = F.col("tpep_pickup_datetime")
+    hours = (F.col("tpep_dropoff_datetime").cast("double") - pickup.cast("double")) / 3600
+    start = F.floor(F.hour(pickup) / 3) * 3
     usable = (
-        (F.trunc("tpep_pickup_datetime", "month") == F.col("month"))
-        & F.col("total_amount").between(0.01, 1000) & F.col("trip_distance").between(0.01, 100)
-        & F.col("tip_amount").between(0, 1000)
+        (F.trunc(pickup, "month") == F.col("month")) & hours.between(1 / 60, 3)
+        & F.col("fare_amount").between(0.01, 500) & F.col("tip_amount").between(0, 500)
+        & F.col("trip_distance").between(0.01, 100)
     )
-    # Add up first and look up the borough of each zone after, so the big table never has to be joined.
+    # Add up first and look up the area of each zone after, so the big table never has to be joined.
     groups = trips.where(usable).groupBy(
-        "month", F.col("PULocationID").alias("zone"), time_of_day.alias("time_of_day"), payment.alias("payment")).agg(
-        F.count("*").alias("trips"), F.sum("total_amount").alias("revenue"),
-        F.sum("tip_amount").alias("tips"), F.sum("trip_distance").alias("miles"))
+        "month", F.col("PULocationID").alias("zone"), start.alias("start"),
+        F.dayofweek(pickup).isin(1, 7).alias("weekend")).agg(
+        F.count("*").alias("Trips"), F.sum((F.col("payment_type") == 1).cast("int")).alias("Card trips"),
+        F.sum(F.col("fare_amount") + F.col("tip_amount")).alias("Earnings"),
+        F.sum(hours).alias("Hours with passengers"), F.sum("trip_distance").alias("Miles"))
     return (groups.join(F.broadcast(zones), "zone", "left")
-            .groupBy("month", F.coalesce("borough", F.lit("Unknown")).alias("borough"), "time_of_day", "payment")
-            .agg(*(F.sum(name).alias(name) for name in ("trips", "revenue", "tips", "miles")))
-            .select(F.col("month").alias("Month"), F.col("borough").alias("Borough"), F.col("time_of_day").alias("Time of day"),
-                    F.col("payment").alias("Payment"), F.col("trips").alias("Trips"), F.round("revenue").cast("long").alias("Revenue"),
-                    F.round("tips").cast("long").alias("Tips"), F.round("miles").cast("long").alias("Miles"))
-            .orderBy("Month", "Borough", "Time of day", "Payment"))
+            .groupBy(F.year("month").alias("Year"), F.date_format("month", "MM MMM").alias("Month"),
+                     F.coalesce("area", F.lit("Other")).alias("Area"),
+                     F.when(F.col("weekend"), "Weekend").otherwise("Weekday").alias("Day"),
+                     F.format_string("%02d-%02d h", "start", F.col("start") + 3).alias("Time of day"))
+            .agg(*(F.round(F.sum(name)).cast("long").alias(name) for name in MEASURES))
+            .orderBy("Year", "Month", "Area", "Day", "Time of day"))
 
 
 def main():
@@ -60,17 +71,16 @@ def main():
     args, _ = parser.parse_known_args()
     spark = SparkSession.builder.appName("text2bi-taxi-history").getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")
-    zones = (spark.read.csv(args.zones, header=True)
-             .select(F.col("LocationID").cast("int").alias("zone"),
-                     F.when(F.col("Borough").isin("Unknown", "N/A"), "Unknown").otherwise(F.col("Borough")).alias("borough")))
+    zones = spark.read.csv(args.zones, header=True).select(
+        F.col("LocationID").cast("int").alias("zone"), area(F.col("Borough"), F.col("Zone"), F.col("service_zone")).alias("area"))
     trips = read_trips(spark, args.input)
     start = time.perf_counter()
     table = summarize(trips, zones).cache()
     rows = table.count()
     seconds = round(time.perf_counter() - start, 1)
     table.coalesce(1).write.csv(args.output, header=True, mode="overwrite")
-    kept, money = table.agg(F.sum("Trips"), F.sum("Revenue")).first()
-    print("RESULT " + json.dumps({"trips": trips.count(), "kept": kept, "revenue": money, "rows": rows, "seconds": seconds}), flush=True)
+    kept, money = table.agg(F.sum("Trips"), F.sum("Earnings")).first()
+    print("RESULT " + json.dumps({"trips": trips.count(), "kept": kept, "earnings": money, "rows": rows, "seconds": seconds}), flush=True)
     spark.stop()
 
 
