@@ -7,8 +7,6 @@ Parquet files or S3 URIs accessible to the Spark runtime.
 import argparse
 import json
 import os
-import socket
-import time
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -78,13 +76,9 @@ def aggregate(frame, year: int):
     return daily, zones
 
 
-def machines(spark) -> int:
-    """How many different machines really ran tasks."""
-    def name(_):
-        time.sleep(0.2)  # long enough that one machine can't take every task
-        return socket.gethostname()
-
-    return len(set(spark.sparkContext.parallelize(range(32), 32).map(name).collect()))
+def machines(spark: SparkSession) -> int:
+    """How many machines do the work. The one that only directs it is not counted."""
+    return max(1, spark.sparkContext._jsc.sc().getExecutorMemoryStatus().size() - 1)
 
 
 def save_csv(daily, zones, folder: Path):
@@ -123,7 +117,7 @@ def publish(daily, zones, year: int, database_url: str):
             )
 
 
-def main() -> int:
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True, help="Comma-separated Parquet paths or S3 URI glob")
     parser.add_argument("--year", type=int, required=True)
@@ -156,8 +150,7 @@ def main() -> int:
     if args.database_url:
         publish(daily, zones, args.year, args.database_url)
     spark.stop()
-    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()  # AWS Glue reads any exit code, even 0, as a failure
