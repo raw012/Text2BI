@@ -30,6 +30,12 @@ after each pipeline run until the live connector in phase 3 is configured.
 To run it on four AWS machines, see the [AWS guide](../infra/README.md). The same script runs there and prints how many
 machines took part.
 
+## 14 years
+
+`taxi_history.py` reduces every trip from 2011 to 2024 to one table: year, month, weekday or weekend, three-hour block and area. On eight AWS
+machines it read 1,438,340,823 trips in 180 seconds, kept 1,419,206,297 and wrote 21,501 rows. Run it with the `history` action in the
+[AWS guide](../infra/README.md). Times for 1 to 8 machines are in the [main README](../README.md#scaling-results).
+
 ## Results
 
 [`results/`](results) holds the output for all of 2024: 366 days and 263 pickup zones from 41,169,720 trips. Each file can be

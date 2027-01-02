@@ -1,0 +1,12 @@
+{"machines": 8, "years": "2024", "seconds": 6.88, "all": [7.24, 6.88, 5.85], "trips": 41169720, "money": 1145869126, "groups": 84968}
+{"machines": 8, "years": "2019-2024", "seconds": 26.12, "all": [30.66, 26.12, 25.83], "trips": 259287888, "money": 5782068787, "groups": 501955}
+{"machines": 8, "years": "2011-2024", "seconds": 129.9, "all": [127.2, 131.43, 129.9], "trips": 1438340823, "money": 23320619609, "groups": 1171431}
+{"machines": 4, "years": "2024", "seconds": 8.9, "all": [10.03, 8.82, 8.9], "trips": 41169720, "money": 1145869126, "groups": 84968}
+{"machines": 4, "years": "2019-2024", "seconds": 44.1, "all": [48.7, 44.1, 42.8], "trips": 259287888, "money": 5782068787, "groups": 501955}
+{"machines": 4, "years": "2011-2024", "seconds": 236.24, "all": [222.44, 236.24, 237.12], "trips": 1438340823, "money": 23320619609, "groups": 1171431}
+{"machines": 2, "years": "2024", "seconds": 14.8, "all": [15.68, 14.8, 14.76], "trips": 41169720, "money": 1145869126, "groups": 84968}
+{"machines": 2, "years": "2019-2024", "seconds": 85.18, "all": [89.5, 85.18, 82.97], "trips": 259287888, "money": 5782068787, "groups": 501955}
+{"machines": 2, "years": "2011-2024", "seconds": 486.31, "all": [467.77, 487.61, 486.31], "trips": 1438340823, "money": 23320619609, "groups": 1171431}
+{"machines": 1, "years": "2024", "seconds": 26.12, "all": [27.0, 26.12, 25.55], "trips": 41169720, "money": 1145869126, "groups": 84968}
+{"machines": 1, "years": "2019-2024", "seconds": 157.75, "all": [168.59, 157.75, 156.97], "trips": 259287888, "money": 5782068787, "groups": 501955}
+{"machines": 1, "years": "2011-2024", "seconds": 957.2, "all": [887.63, 957.2, 973.79], "trips": 1438340823, "money": 23320619609, "groups": 1171431}
