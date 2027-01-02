@@ -16,6 +16,11 @@ export interface DatasetProfile {
     null_count: number;
     unique_count: number;
     sample_values: unknown[];
+    lowest?: number | string | null;
+    typical?: number | null;
+    highest?: number | string | null;
+    negative_count?: number;
+    common_values?: Array<{ value: string; count: number }>;
   }>;
   tables: Array<{
     id: string;
@@ -37,6 +42,11 @@ export interface Dataset {
   row_count: number;
   column_count: number;
   profile: DatasetProfile;
+}
+
+export interface DatasetUnderstanding {
+  summary: string | null;
+  meanings: Array<{ table_id: string; name: string; meaning: string }>;
 }
 
 export interface DatasetPreview {

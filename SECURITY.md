@@ -24,7 +24,7 @@ The app was reviewed against the [OWASP Top 10 (2025)](https://owasp.org/Top10/2
 ## Known limits
 
 - The file that unlocks stored AI keys (`AI_KEY_FILE`) is on the same server as the app. Someone who takes over the server could read the keys, so use a key with a spending limit.
-- Request limits are kept in memory, so they reset when the API restarts and assume one API process.
+- With Redis, all API machines share request limits. Without it they are kept in memory, so they reset when the API restarts and assume one API process.
 - Accounts have no email check or password reset yet. Set `ALLOW_SIGNUP=false` once your own accounts exist.
 - Database hosts are checked before connecting. A host that changes its address in between could still slip through, so also restrict outgoing traffic in production.
 - Logo files can be opened by anyone who has their random address.

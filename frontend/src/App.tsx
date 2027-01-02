@@ -28,7 +28,7 @@ import { ChartCard } from "./components/ChartCard";
 import { LiveDatabaseAssistant } from "./components/LiveDatabaseAssistant";
 import { api, SIGNED_OUT } from "./lib/api";
 import { AiSettings } from "./components/AiSettings";
-import type { ChatMessage, Dashboard, DashboardSummary, Dataset, DatasetPreview, WorkflowRun } from "./types";
+import type { ChatMessage, Dashboard, DashboardSummary, Dataset, DatasetPreview, DatasetUnderstanding, WorkflowRun } from "./types";
 
 const workflowSteps = [
   { node: "brand_identity", label: "Brand" },
@@ -740,11 +740,43 @@ function SourceRow({ dataset, selected, onClick }: { dataset: Dataset; selected?
   return <button className={`source-row ${selected ? "selected" : ""}`} onClick={onClick}><span className="source-icon"><FileSpreadsheet size={18} /></span><div><strong>{dataset.name}</strong><small>{dataset.profile.tables.length} table{dataset.profile.tables.length === 1 ? "" : "s"} · {dataset.row_count.toLocaleString()} rows · {dataset.column_count} fields</small></div><span className="source-health"><i /> Ready</span><ChevronRight size={15} /></button>;
 }
 
+const KINDS = { metric: "Number", dimension: "Category", date: "Date", identifier: "ID" };
+
+function columnFacts(column: Dataset["profile"]["column_profiles"][number]) {
+  const show = (value: unknown) => typeof value === "number" && column.semantic_type === "metric" ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(value);
+  if (column.common_values?.length) return column.common_values.map((item) => `${item.value} (${item.count.toLocaleString()})`).join(", ");
+  if (column.lowest == null) return `${column.unique_count.toLocaleString()} different values`;
+  const range = `${show(column.lowest)} to ${show(column.highest)}`;
+  return column.typical == null ? range : `${range}, typically ${show(column.typical)}${column.negative_count ? `, ${column.negative_count.toLocaleString()} below zero` : ""}`;
+}
+
+function AboutData({ dataset }: { dataset: Dataset }) {
+  const [known, setKnown] = useState<DatasetUnderstanding | null>(null);
+  useEffect(() => {
+    let current = true;
+    setKnown(null);
+    api.datasetUnderstanding(dataset.id).then((value) => { if (current) setKnown(value); }).catch(() => undefined);
+    return () => { current = false; };
+  }, [dataset.id]);
+  const meanings = new Map(known?.meanings.map((item) => [`${item.table_id}\n${item.name}`, item.meaning]));
+  const several = dataset.profile.tables.length > 1;
+  return <div className="preview-table-wrap about-data">
+    <p>{known?.summary || "These facts are measured from your data. The AI adds what each column means when you build your first dashboard."}</p>
+    <table><thead><tr><th>Column</th><th>Type</th><th>Values</th><th>Missing</th>{meanings.size > 0 && <th>Meaning (written by AI)</th>}</tr></thead>
+      <tbody>{dataset.profile.tables.flatMap((table) => table.column_profiles.map((column) => <tr key={`${table.id}\n${column.name}`}>
+        <td>{several ? `${table.name}: ` : ""}{column.name}</td><td>{KINDS[column.semantic_type]}</td><td>{columnFacts(column)}</td>
+        <td>{column.null_count ? `${(100 * column.null_count / Math.max(table.rows, 1)).toFixed(1)}%` : "None"}</td>
+        {meanings.size > 0 && <td>{meanings.get(`${column.table_id}\n${column.name}`) || ""}</td>}
+      </tr>))}</tbody></table>
+  </div>;
+}
+
 function DataLibrary({ datasets, onRefresh, onCreate }: { datasets: Dataset[]; onRefresh: () => Promise<void>; onCreate: () => void }) {
   const uploadInput = useRef<HTMLInputElement>(null);
   const replaceInput = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<number | null>(datasets[0]?.id || null);
   const [preview, setPreview] = useState<DatasetPreview | null>(null);
+  const [tab, setTab] = useState<"preview" | "about">("preview");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const selected = datasets.find((item) => item.id === selectedId) || datasets[0];
@@ -773,7 +805,7 @@ function DataLibrary({ datasets, onRefresh, onCreate }: { datasets: Dataset[]; o
   return <div className="workspace-page"><div className="page-heading"><div><p className="eyebrow">DATA WORKSPACE</p><h1>Data sources</h1><span>Preview, refresh and safely replace the data behind your dashboards.</span></div><button onClick={() => uploadInput.current?.click()} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <UploadCloud size={16} />} Add data</button><input ref={uploadInput} hidden multiple type="file" accept=".csv,.xlsx,.xls" onChange={(event) => void addFiles(Array.from(event.target.files || []))} /></div>
     {message && <div className={`data-message ${message.toLowerCase().includes("fail") || message.toLowerCase().includes("could") ? "error" : ""}`}>{message}</div>}
     <div className="data-workspace"><aside><div className="data-list-heading"><strong>All sources</strong><span>{datasets.length}</span></div>{datasets.map((item) => <SourceRow key={item.id} dataset={item} selected={item.id === selected?.id} onClick={() => setSelectedId(item.id)} />)}{!datasets.length && <EmptyState text="No data sources yet." action="Upload data" onAction={() => uploadInput.current?.click()} />}</aside>
-      <section className="data-detail">{selected ? <><header><div><span className="source-icon large"><Database size={21} /></span><div><h2>{selected.name}</h2><p>{selected.row_count.toLocaleString()} rows · {selected.column_count} fields</p></div></div><div><button className="secondary-button" onClick={() => replaceInput.current?.click()} disabled={busy}><RefreshCw size={14} /> Replace data</button><button className="dark-button" onClick={onCreate}><Sparkles size={14} /> Build dashboard</button><input ref={replaceInput} hidden multiple type="file" accept=".csv,.xlsx,.xls" onChange={(event) => void replaceFiles(Array.from(event.target.files || []))} /></div></header><div className="data-tabs"><button className="active">Data preview</button><button>Schema</button><button>Version history</button><button>Connections</button></div>{preview ? <div className="preview-table-wrap"><table><thead><tr>{preview.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{preview.rows.map((row, index) => <tr key={index}>{preview.columns.map((column) => <td key={column}>{String(row[column] ?? "—")}</td>)}</tr>)}</tbody></table><footer>Showing {preview.rows.length} of {preview.total_rows.toLocaleString()} rows</footer></div> : <EmptyState text="Select a data source to preview its rows." />}</> : <EmptyState text="Upload a CSV or Excel file to create your first reusable data source." action="Upload data" onAction={() => uploadInput.current?.click()} />}</section>
+      <section className="data-detail">{selected ? <><header><div><span className="source-icon large"><Database size={21} /></span><div><h2>{selected.name}</h2><p>{selected.row_count.toLocaleString()} rows · {selected.column_count} fields</p></div></div><div><button className="secondary-button" onClick={() => replaceInput.current?.click()} disabled={busy}><RefreshCw size={14} /> Replace data</button><button className="dark-button" onClick={onCreate}><Sparkles size={14} /> Build dashboard</button><input ref={replaceInput} hidden multiple type="file" accept=".csv,.xlsx,.xls" onChange={(event) => void replaceFiles(Array.from(event.target.files || []))} /></div></header><div className="data-tabs"><button className={tab === "preview" ? "active" : ""} onClick={() => setTab("preview")}>Data preview</button><button className={tab === "about" ? "active" : ""} onClick={() => setTab("about")}>About this data</button><button>Version history</button><button>Connections</button></div>{tab === "about" ? <AboutData dataset={selected} /> : preview ? <div className="preview-table-wrap"><table><thead><tr>{preview.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{preview.rows.map((row, index) => <tr key={index}>{preview.columns.map((column) => <td key={column}>{String(row[column] ?? "—")}</td>)}</tr>)}</tbody></table><footer>Showing {preview.rows.length} of {preview.total_rows.toLocaleString()} rows</footer></div> : <EmptyState text="Select a data source to preview its rows." />}</> : <EmptyState text="Upload a CSV or Excel file to create your first reusable data source." action="Upload data" onAction={() => uploadInput.current?.click()} />}</section>
     </div></div>;
 }
 

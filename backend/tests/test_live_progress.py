@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from tests import test_security  # sets up the test database first
-from app import main
+from app import main, security
 from app.database import SessionLocal
 from app.models import Dashboard, FinishedRun, User
 from app.services import workflow_progress as progress
@@ -76,7 +76,7 @@ class QueueTest(LiveProgressTest):
             self.addCleanup(patch.stop)
         progress._redis.cache_clear()
         self.addCleanup(progress._redis.cache_clear)
-        progress._redis().delete(progress.JOBS)
+        progress._redis().delete(progress.JOBS, *progress._redis().scan_iter("text2bi:limit:*"))
         progress.prepare_queue()
 
     def start(self, client, request="Total salary by department", work=True):
@@ -144,6 +144,15 @@ class QueueTest(LiveProgressTest):
         progress.work_once("w2", main.run_job, 10)
         self.assertEqual(client.get(f"/workflow_runs/{run_id}").json()["status"], "failed")
         self.assertEqual(self.waiting(), 0)
+
+    def test_password_guesses_are_counted_on_all_machines_together(self):
+        victim = self.client("live").email
+        for _ in range(security.login_pair.limit):
+            self.assertEqual(self.client().post("/auth/login", json={"email": victim, "password": "wrong"}).status_code, 401)
+            security.login_pair.events.clear()  # the next guess reaches another machine
+        self.assertEqual(self.client().post("/auth/login", json={"email": victim, "password": "wrong"}).status_code, 429)
+        names = " ".join(progress._redis().scan_iter("text2bi:limit:*"))
+        self.assertNotIn(victim, names)
 
     def test_without_redis_people_get_a_clear_answer(self):
         client = self.client("live")

@@ -211,3 +211,10 @@ class AiAccessTest(unittest.TestCase):
         res = self.upload(self.client("zip"), "bomb.xlsx", content.getvalue())
         self.assertEqual(res.status_code, 400)
         self.assertIn("too large", res.text)
+
+    def test_machines_that_share_a_secret_can_open_the_same_keys(self):
+        with mock.patch.object(settings, "ai_key_encryption", "one shared secret"):
+            sealed = ai_access._cipher().encrypt(b"1\nkey")
+            self.assertEqual(ai_access._cipher().decrypt(sealed), b"1\nkey")
+        with mock.patch.object(settings, "ai_key_encryption", "another secret"), self.assertRaises(ai_access.InvalidToken):
+            ai_access._cipher().decrypt(sealed)

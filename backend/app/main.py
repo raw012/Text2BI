@@ -645,6 +645,20 @@ def preview_dataset(
     }
 
 
+@private.get("/datasets/{dataset_id}/understanding")
+def understand_dataset(dataset_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """What was measured about the data, and what the AI thinks it means once it has looked."""
+    dataset = owned(db, Dataset, dataset_id, user, "Dataset")
+    spec = saved.load(saved.analysis_key(dataset.id, dataset.file_path))
+    return {
+        "summary": spec["dataset_summary"] if spec else None,
+        "meanings": [
+            {"table_id": item["table_id"], "name": item["name"], "meaning": item["business_meaning"]}
+            for item in spec["semantic_columns"]
+        ] if spec else [],
+    }
+
+
 def _archive_dataset_version(db: Session, dataset: Dataset, operation: str) -> None:
     version_count = (
         db.query(DatasetVersion)

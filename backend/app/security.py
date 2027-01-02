@@ -2,6 +2,7 @@
 
 import hashlib
 import ipaddress
+import logging
 import re
 import secrets
 import socket
@@ -16,6 +17,7 @@ from zipfile import BadZipFile, ZipFile
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile
 from PIL import Image
 from pydantic import BaseModel, Field
+from redis.exceptions import RedisError
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -23,6 +25,9 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .database import get_db
 from .models import User, UserSession
+from .services.workflow_progress import shared_add, shared_count
+
+log = logging.getLogger("text2bi")
 
 ROUNDS = 600_000  # OWASP's minimum for PBKDF2-SHA256
 SESSION_DAYS = 14
@@ -62,10 +67,10 @@ async def guard_requests(request: Request, call_next):
 
 
 class RateLimiter:
-    """Counts events per key in a sliding window. In memory: the API runs as one process."""
+    """Counts events per key in a sliding window: in Redis when there are several API machines, else in memory."""
 
-    def __init__(self, limit: int, seconds: int):
-        self.limit, self.seconds = limit, seconds
+    def __init__(self, name: str, limit: int, seconds: int):
+        self.name, self.limit, self.seconds = name, limit, seconds
         self.events: dict[str, deque] = defaultdict(deque)
         self._lock = threading.Lock()
 
@@ -75,13 +80,26 @@ class RateLimiter:
             events.popleft()
         return events
 
+    def _shared(self, key: str) -> str:
+        # Only a digest: email and network addresses are not written to Redis.
+        return f"text2bi:limit:{self.name}:{_digest(key)}"
+
     def check(self, key: str) -> None:
+        try:
+            count = shared_count(self._shared(key), self.seconds) if settings.redis_url else None
+        except RedisError:
+            count = None
         with self._lock:
-            if len(self._recent(key)) >= self.limit:
+            if max(count or 0, len(self._recent(key))) >= self.limit:
                 raise HTTPException(429, "Too many attempts. Please wait a few minutes and try again.",
                                     {"Retry-After": str(self.seconds)})
 
     def add(self, key: str) -> None:
+        if settings.redis_url:
+            try:
+                shared_add(self._shared(key), self.seconds)
+            except RedisError:
+                log.warning("a limit could not be shared; counting on this machine only")
         with self._lock:
             if len(self.events) > 10_000:
                 for old in [key for key in self.events if not self._recent(key)]:
@@ -93,13 +111,13 @@ class RateLimiter:
         self.add(key)
 
 
-login_pair = RateLimiter(8, 15 * 60)
-login_visitor = RateLimiter(40, 15 * 60)
-login_account = RateLimiter(60, 60 * 60)
-new_accounts = RateLimiter(10, 60 * 60)
-ai_runs = RateLimiter(30, 60 * 60)
-key_checks = RateLimiter(20, 60 * 60)
-connections = RateLimiter(30, 60 * 60)
+login_pair = RateLimiter("login_pair", 8, 15 * 60)
+login_visitor = RateLimiter("login_visitor", 40, 15 * 60)
+login_account = RateLimiter("login_account", 60, 60 * 60)
+new_accounts = RateLimiter("new_accounts", 10, 60 * 60)
+ai_runs = RateLimiter("ai_runs", 30, 60 * 60)
+key_checks = RateLimiter("key_checks", 20, 60 * 60)
+connections = RateLimiter("connections", 30, 60 * 60)
 
 
 def visitor(request: Request) -> str:

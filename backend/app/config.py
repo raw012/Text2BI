@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # Tokens a day that all visitors together may use from the key above. 0 means no limit.
     shared_daily_tokens: int = 0
     ai_key_file: Path = Path("data/ai-key.secret")
+    # Used instead of the file when the website and workers run on different machines.
+    ai_key_encryption: str | None = None
     # Public trial: no database connections, no company-site lookups, and data is deleted after a while.
     hosted_demo: bool = False
     demo_keep_days: int = 7

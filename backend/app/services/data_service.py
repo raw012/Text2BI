@@ -103,6 +103,50 @@ def _clean_value(value: Any) -> Any:
     return value.item() if hasattr(value, "item") else value
 
 
+def _measure(series: pd.Series, semantic_type: str, unique_count: int) -> dict[str, Any]:
+    """The range of numbers and dates, or the most common values of a category."""
+    values = series.dropna()
+    if values.empty or semantic_type == "identifier":
+        return {}
+    if semantic_type == "metric":
+        numbers = pd.to_numeric(values, errors="coerce").dropna()
+        numbers = numbers[numbers.abs() != float("inf")]
+        if numbers.empty:
+            return {}
+        low, middle, high = (round(float(item), 4) for item in (numbers.min(), numbers.median(), numbers.max()))
+        return {"lowest": low, "typical": middle, "highest": high, "negative_count": int((numbers < 0).sum())}
+    if semantic_type == "date" and not pd.api.types.is_numeric_dtype(values):
+        dates = pd.to_datetime(values, errors="coerce", utc=True, format="mixed").dropna()
+        return {"lowest": dates.min().date().isoformat(), "highest": dates.max().date().isoformat()} if len(dates) else {}
+    if semantic_type == "date":
+        return {"lowest": _clean_value(values.min()), "highest": _clean_value(values.max())}
+    if unique_count <= 50:  # longer lists are names or free text, not categories
+        top = values.astype(str).value_counts().head(5)
+        return {"common_values": [{"value": value[:60], "count": int(count)} for value, count in top.items()]}
+    return {}
+
+
+def describe_columns(profile: dict[str, Any]) -> list[str]:
+    """One short line of measured facts per column, so the AI understands the data before it plans anything."""
+    lines = []
+    for column in DatasetProfile.model_validate(profile).column_profiles:
+        facts = [column.semantic_type, f"{column.unique_count} different"]
+        if column.null_count:
+            facts.append(f"{column.null_count} missing")
+        if column.typical is not None:
+            facts.append(f"{column.lowest:g} to {column.highest:g}, typically {column.typical:g}")
+        elif column.lowest is not None:
+            facts.append(f"{column.lowest} to {column.highest}")
+        if column.negative_count:
+            facts.append(f"{column.negative_count} below zero")
+        if column.common_values:
+            facts.append("most common: " + ", ".join(f"{item.value} ({item.count})" for item in column.common_values))
+        elif column.semantic_type == "dimension" and column.sample_values:
+            facts.append("such as " + ", ".join(str(value)[:40] for value in column.sample_values))
+        lines.append(f"{column.table_id}.{column.name}: " + "; ".join(facts))
+    return lines
+
+
 def _profile_table(
     df: pd.DataFrame,
     table_id: str,
@@ -143,6 +187,7 @@ def _profile_table(
                 null_count=int(series.isna().sum()),
                 unique_count=unique_count,
                 sample_values=[_clean_value(value) for value in series.dropna().head(3)],
+                **_measure(series, semantic_type, unique_count),
             )
         )
     if not metrics:
