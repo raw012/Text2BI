@@ -30,9 +30,10 @@ Run **Actions → AWS demo** and choose:
 
 1. `deploy` builds the images, creates everything and tests it.
 2. `spark` copies the 2024 taxi trips to S3 and reduces them on four machines.
-3. `spark-scaling` times Spark on 1, 2, 4 and 8 machines with 14 years of trips, and `user-scaling` imitates up to 10,000 people
+3. `history` reduces 14 years of trips on eight machines, then asks the website to make the dashboard shown in the main README.
+4. `spark-scaling` times Spark on 1, 2, 4 and 8 machines with 14 years of trips, and `user-scaling` imitates up to 10,000 people
    on 1, 2 and 4 website machines. See [`experiments`](../experiments).
-4. `remove` deletes everything, including the data.
+5. `remove` deletes everything, including the data.
 
 With the variable `AWS_AUTO_DEPLOY=true`, every change to `main` that passes its checks is deployed too.
 
@@ -46,6 +47,7 @@ six hours (`AWS_KEEP_HOURS`). Budget emails can arrive hours late and don't stop
 - GitHub signs in with a token that lasts at most two hours, and only from the `aws` environment of this repository.
 - GitHub can only start CloudFormation for `text2bi-demo` stacks. Roles made by a stack can never exceed `text2bi-boundary`.
 - People's AI keys are locked by a KMS key that only the app may use. KMS also checks whose key it is, and CloudTrail records every use.
+- The website may call one Bedrock model through its own role, with a daily token limit. No AI key is stored.
 - The database, queue and files are private, encrypted, and unreachable from the internet. The website is reachable only through HTTPS on CloudFront.
   Behind CloudFront, traffic to the load balancer is plain HTTP.
 

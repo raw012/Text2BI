@@ -65,14 +65,15 @@ flowchart LR
   PLAN --> CALC("Calculate KPIs<br/>Deterministic Python tools")
   CALC --> DESIGN("Design and render<br/>Dashboard schema · chart data")
   DESIGN --> REVIEW{"Evaluate report"}
-  REVIEW -->|Accepted| SAVE("Save dashboard revision")
+  REVIEW -->|Accepted| ANSWER("Answer page<br/>AI words · calculated numbers")
+  ANSWER --> SAVE("Save dashboard revision")
   REVIEW -.->|Targeted correction| PLAN
   SAVE -.->|User asks Dashboard Copilot| PLAN
 
   classDef stage fill:#eff6ff,stroke:#2563eb,color:#1e3a8a;
   classDef review fill:#f5f3ff,stroke:#7c3aed,color:#4c1d95;
   classDef result fill:#ecfdf5,stroke:#0f766e,color:#134e4a;
-  class REQUEST,PLAN,CALC,DESIGN stage;
+  class REQUEST,PLAN,CALC,DESIGN,ANSWER stage;
   class REVIEW review;
   class SAVE result;
 ```
@@ -101,7 +102,7 @@ flowchart LR
     QUEUE -->|live progress| WEB
     WEB --> RDS[("RDS PostgreSQL")]
     WORKER --> RDS
-    GLUE("Spark on Glue<br/>4 machines") --> RDS
+    GLUE("Spark on Glue<br/>4 or 8 machines") --> RDS
   end
   WEB --> S3[("S3 files")]
   WORKER --> S3
@@ -121,6 +122,7 @@ Runtime instructions live in `backend/skills`:
 - `bi_design/SKILL.md`: branding, logo placement, theme, layout, chart selection,
   filters, and preference-aware refinement.
 - `bi_evaluation/SKILL.md`: visual, data, requirement, and usability evaluation.
+- `answer_page/SKILL.md`: which columns, names and wording answer the question.
 
 The LLM reasons and plans from these skills. Deterministic code performs
 calculation and validation:
