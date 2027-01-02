@@ -165,7 +165,7 @@ def _start_session(db: Session, user: User, response: Response) -> dict:
     return {"email": user.email}
 
 
-def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+def current_user(request: Request, db: Session = Depends(get_db, scope="function")) -> User:
     token = request.cookies.get(COOKIE, "")
     now = datetime.now(UTC).replace(tzinfo=None)
     session = db.get(UserSession, _digest(token)) if token else None
@@ -187,7 +187,7 @@ router = APIRouter(prefix="/auth")
 
 
 @router.post("/register", status_code=201)
-def register(payload: Credentials, request: Request, response: Response, db: Session = Depends(get_db)):
+def register(payload: Credentials, request: Request, response: Response, db: Session = Depends(get_db, scope="function")):
     if not settings.allow_signup:
         raise HTTPException(403, "New accounts are turned off.")
     if len(payload.password) < 10:
@@ -204,7 +204,7 @@ def register(payload: Credentials, request: Request, response: Response, db: Ses
 
 
 @router.post("/login")
-def login(payload: Credentials, request: Request, response: Response, db: Session = Depends(get_db)):
+def login(payload: Credentials, request: Request, response: Response, db: Session = Depends(get_db, scope="function")):
     email = payload.email.strip().lower()
     limits = [(login_pair, f"{visitor(request)} {email}"), (login_visitor, visitor(request)), (login_account, email)]
     for limiter, key in limits:
@@ -219,7 +219,7 @@ def login(payload: Credentials, request: Request, response: Response, db: Sessio
 
 
 @router.post("/logout", status_code=204)
-def logout(request: Request, db: Session = Depends(get_db)):
+def logout(request: Request, db: Session = Depends(get_db, scope="function")):
     db.query(UserSession).filter(UserSession.token_hash == _digest(request.cookies.get(COOKIE, ""))).delete()
     db.commit()
     response = Response(status_code=204)

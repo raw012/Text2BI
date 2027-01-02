@@ -111,7 +111,9 @@ user_scaling() {
   for machines in 1 2 4; do
     scale "$(output WebService)" "$machines"
     start="$(date -u +%FT%TZ)"
-    climb "$machines" 100 300 1000 2000 4000 10000
+    climb "$machines" 100 300 1000 2000 3000 5000 10000
+    sleep 30
+    climb "$machines" 100 300 1000 2000 3000 5000 10000 # a second round, to see whether the numbers hold
     sleep 90 # let the last minute of measurements arrive, and the site calm down
     busiest "web=$machines" "$start"
   done
