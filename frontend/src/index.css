@@ -545,3 +545,6 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .ai-note { margin: 0; padding: 12px 32px; font-size: 14px; color: #1e3a8a; background: #eff6ff; border-bottom: 1px solid #bfdbfe; }
 .token-tip { margin: 10px 0 14px; font-size: 13px; line-height: 1.5; color: #64748b; }
 .about-data > p { margin: 0; padding: 14px; color: #525b61; font-size: 10px; line-height: 1.5; }.about-data td { max-width: 340px; white-space: normal; line-height: 1.5; vertical-align: top; }
+
+.answer-page { display: block; width: 100%; aspect-ratio: 1600 / 1060; border: 0; }
+@media (max-width: 900px) { .answer-page { aspect-ratio: auto; height: calc(100vh - 63px); } }

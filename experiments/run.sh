@@ -39,6 +39,9 @@ history() { # 8 machines do the work, one directs it
   spark_run 8 30
   aws s3 cp --quiet --recursive --exclude '*' --include '*.csv' "s3://$bucket/spark/output/taxi_history/" "$work/history/"
   wc -lc "$work"/history/*.csv
+  # The website turns Spark's table into one page with the real AI.
+  python3 "$root/experiments/taxi_page.py" "$(output Url)/api" "$work"/history/*.csv "$work/taxi_page.html"
+  aws s3 cp --quiet "$work/taxi_page.html" "s3://$bucket/spark/output/taxi_page.html"
 }
 
 spark_run() { # working machines, minutes. One more machine directs the work.

@@ -1,10 +1,12 @@
 import json
 import logging
+import re
 import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, TypeVar, get_origin
 
+import httpx
 from pydantic import BaseModel
 
 from .ai_access import add_usage, note, usable
@@ -22,6 +24,7 @@ def load_skill(skill_name: str) -> str:
 
 
 def _extract_json(text: str) -> dict[str, Any] | None:
+    text = re.sub(r"<reasoning>.*?</reasoning>", "", text, flags=re.S)  # Bedrock puts the model's thinking first
     cleaned = text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     try:
         return json.loads(cleaned)
@@ -71,6 +74,23 @@ def _wait_for(exc: Exception) -> float | None:
     return seconds + 1 if 0 <= seconds <= LONGEST_WAIT else None
 
 
+class AwsSignature(httpx.Auth):
+    """Signs each request with the short-lived credentials of the machine's AWS role."""
+    requires_request_body = True
+
+    def auth_flow(self, request):
+        from botocore.auth import SigV4Auth
+        from botocore.awsrequest import AWSRequest
+        from botocore.session import Session
+
+        region = request.url.host.split(".")[1]
+        signed = AWSRequest(request.method, str(request.url), data=request.content, headers={"Content-Type": "application/json"})
+        SigV4Auth(Session().get_credentials(), "bedrock", region).add_auth(signed)
+        request.headers.pop("authorization", None)
+        request.headers.update(dict(signed.headers))
+        yield request
+
+
 def _ask(messages: list, *, vision: bool = False) -> str | None:
     """One call to the current AI account. Returns None when AI is unavailable, so rules take over."""
     access = usable()
@@ -81,6 +101,8 @@ def _ask(messages: list, *, vision: bool = False) -> str | None:
 
     # Short reasoning keeps these open models inside the small limits of free plans.
     extra = {"reasoning_effort": "low"} if "gpt-oss" in model_name else {}
+    if access.signed:
+        extra["http_client"] = httpx.Client(auth=AwsSignature(), timeout=45)
     model = ChatOpenAI(model=model_name, api_key=access.key, base_url=access.base_url, timeout=45, max_retries=0, **extra)
     waited = 0.0
     try:

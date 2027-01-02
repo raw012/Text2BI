@@ -4,6 +4,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, StateGraph
 
 from ..agent_tools.analysis import analyze_dataset, validate_data_analysis
+from ..agent_tools.answer import check_plan, choices, rule_plan
 from ..agent_tools.business import build_business_fallback, validate_business_analysis
 from ..agent_tools.dashboard import (
     apply_evaluation_refinement,
@@ -17,6 +18,7 @@ from ..agent_tools.edits import apply_design_changes, simple_edit
 from ..agent_tools.kpi import calculate_kpis
 from ..config import settings
 from ..schemas import (
+    AnswerPlan,
     BusinessAnalysisSpec,
     DashboardSchema,
     DataAnalysisSpec,
@@ -622,6 +624,31 @@ def bi_evaluator(state: WorkflowState) -> dict[str, Any]:
     }
 
 
+def answer_page(state: WorkflowState) -> dict[str, Any]:
+    """Plan the one page that answers the question. Later edits to the charts keep the plan."""
+    dashboard = DashboardSchema.model_validate(state["dashboard"])
+    if dashboard.answer or state.get("current_dashboard"):
+        return {}
+    update_workflow_run(
+        state.get("run_id"),
+        node="answer_page",
+        stage="Answer page",
+        message="Turning the results into one page that answers your question.",
+        progress=97,
+    )
+    data = DataAnalysisSpec.model_validate(state["data_analysis"])
+    tables = read_dataset_tables(state["dataset_file_path"])
+    planned = _ask_ai(
+        state,
+        "answer_page",
+        "Plan the one-page answer to the user's question.",
+        {"request": state["business_request"], "columns": describe_columns(state["profile"]), "values": choices(tables)},
+        AnswerPlan,
+    )
+    dashboard.answer = check_plan(planned, tables, state["business_request"]) or rule_plan(state["business_request"], data, tables)
+    return {"dashboard": dashboard.model_dump(mode="json")}
+
+
 def route_evaluation(state: WorkflowState) -> str:
     evaluation = EvaluationResult.model_validate(state["evaluation"])
     return evaluation.routing_decision
@@ -635,6 +662,7 @@ graph.add_node("kpi_calculator", kpi_calculator)
 graph.add_node("bi_designer", bi_designer)
 graph.add_node("render_preview", render_preview)
 graph.add_node("bi_evaluator", bi_evaluator)
+graph.add_node("answer_page", answer_page)
 
 graph.set_entry_point("request_router")
 graph.add_conditional_edges(
@@ -655,12 +683,13 @@ graph.add_conditional_edges(
     "bi_evaluator",
     route_evaluation,
     {
-        "publish": END,
-        "human_review": END,
+        "publish": "answer_page",
+        "human_review": "answer_page",
         "refine_data": "data_analyst",
         "refine_business": "business_analyst",
         "refine_design": "bi_designer",
     },
 )
+graph.add_edge("answer_page", END)
 
 dashboard_workflow = graph.compile()

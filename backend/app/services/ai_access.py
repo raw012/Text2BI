@@ -52,6 +52,7 @@ class AiAccess:
     vision_model: str | None
     key: str = field(repr=False)  # never printed in logs or errors
     shared: bool = False
+    signed: bool = False  # signed with the AWS role of this machine instead of a key
 
 
 current: ContextVar[AiAccess | None] = ContextVar("ai_access", default=None)
@@ -130,7 +131,7 @@ def shared_tokens_left(db) -> int | None:
 
 
 def shared_ready(db) -> bool:
-    return bool(settings.qwen_api_key) and shared_tokens_left(db) != 0
+    return bool(settings.qwen_api_key or settings.bedrock_model) and shared_tokens_left(db) != 0
 
 
 def add_usage(tokens: int) -> None:
@@ -160,6 +161,9 @@ def ai_for(user_id: int):
     if not access and settings.qwen_api_key:
         access = AiAccess(settings.qwen_base_url, settings.qwen_model, settings.qwen_vl_model or None,
                           settings.qwen_api_key, shared=True)
+    elif not access and settings.bedrock_model:
+        region = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
+        access = AiAccess(f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1", settings.bedrock_model, None, "signed", shared=True, signed=True)
     messages: list[str] = []
     tokens = current.set(access), notes.set(messages)
     try:
