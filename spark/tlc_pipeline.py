@@ -7,6 +7,8 @@ Parquet files or S3 URIs accessible to the Spark runtime.
 import argparse
 import json
 import os
+import socket
+import time
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -76,6 +78,21 @@ def aggregate(frame, year: int):
     return daily, zones
 
 
+def machines(spark) -> int:
+    """How many different machines really ran tasks."""
+    def name(_):
+        time.sleep(0.2)  # long enough that one machine can't take every task
+        return socket.gethostname()
+
+    return len(set(spark.sparkContext.parallelize(range(32), 32).map(name).collect()))
+
+
+def save_csv(daily, zones, folder: Path):
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, frame, key in (("tlc_daily", daily, "pickup_date"), ("tlc_pickup_zone", zones, "pickup_zone_id")):
+        frame.orderBy(key).toPandas().round(2).to_csv(folder / f"{name}.csv", index=False)
+
+
 def publish(daily, zones, year: int, database_url: str):
     """Stream only the small aggregate result to PostgreSQL in one transaction."""
     import psycopg
@@ -111,6 +128,7 @@ def main() -> int:
     parser.add_argument("--input", required=True, help="Comma-separated Parquet paths or S3 URI glob")
     parser.add_argument("--year", type=int, required=True)
     parser.add_argument("--profile-output", type=Path)
+    parser.add_argument("--csv-output", type=Path, help="Folder for a copy of the two small result tables")
     parser.add_argument("--database-url", default=os.getenv("CURATED_DATABASE_URL"))
     parser.add_argument("--database-secret-arn")
     parser.add_argument("--db-host")
@@ -120,18 +138,21 @@ def main() -> int:
         import boto3
         import psycopg
 
-        secret = json.loads(boto3.client("secretsmanager").get_secret_value(
+        secret = json.loads(boto3.client("secretsmanager", region_name=args.database_secret_arn.split(":")[3]).get_secret_value(
             SecretId=args.database_secret_arn)["SecretString"])
         args.database_url = psycopg.conninfo.make_conninfo(
             host=args.db_host, dbname="text2bi", user=secret["username"],
             password=secret["password"], connect_timeout=15)
     spark = SparkSession.builder.appName("text2bi-tlc-curation").getOrCreate()
     frame = spark.read.option("mergeSchema", "true").parquet(*inputs)
-    print(json.dumps({"input_rows": frame.count(), "input_partitions": frame.rdd.getNumPartitions()}))
+    print(json.dumps({"input_rows": frame.count(), "input_partitions": frame.rdd.getNumPartitions(),
+                      "machines": machines(spark)}))
     if args.profile_output:
         args.profile_output.write_text(json.dumps(profile(frame), indent=2), encoding="utf-8")
-    daily, zones = aggregate(frame, args.year)
+    daily, zones = (table.cache() for table in aggregate(frame, args.year))
     print(json.dumps({"daily_rows": daily.count(), "zone_rows": zones.count()}))
+    if args.csv_output:
+        save_csv(daily, zones, args.csv_output)
     if args.database_url:
         publish(daily, zones, args.year, args.database_url)
     spark.stop()

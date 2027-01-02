@@ -1,0 +1,45 @@
+name: AWS demo
+
+# deploy: build, create everything, test it. spark: run the taxi job. remove: delete everything.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [deploy, spark, remove]
+        default: deploy
+  workflow_call:
+  # A forgotten demo is removed after AWS_KEEP_HOURS (6 by default).
+  schedule:
+    - cron: '23 */3 * * *'
+
+permissions: {}
+
+concurrency:
+  group: aws-demo
+  cancel-in-progress: false
+
+jobs:
+  run:
+    # AWS_ENABLED is set once infra/access.yml is in place. Forks never have it.
+    if: vars.AWS_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: aws # holds AWS_ROLE_ARN; AWS accepts sign-ins from this environment only
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - name: Sign in to AWS with a short-lived token
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-duration-seconds: 7200
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - run: infra/aws.sh "$ACTION"
+        env:
+          ACTION: ${{ github.event_name == 'schedule' && 'remove-old' || inputs.action || 'deploy' }}
+          KEEP_HOURS: ${{ vars.AWS_KEEP_HOURS || '6' }}

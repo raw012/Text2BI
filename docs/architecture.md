@@ -51,10 +51,8 @@ pipeline is a dedicated batch path; normal uploads do not automatically launch
 Spark. Register curated results through
 `POST /datasets/connect_curated_tlc?table=tlc_daily`.
 
-**Verified locally:** three synthetic-data tests cover the real Parquet-to-CLI
-path, profiling, aggregation, filtering, and missing-field rejection using
-`local[2]`. This uses two local execution threads. Real TLC data, PostgreSQL
-publishing, and multi-worker Glue execution still need validation.
+**Checked on real data:** all 41,169,720 yellow-taxi trips of 2024 were reduced to 366 daily and 263 pickup-zone
+rows in PostgreSQL on one computer, and the trip count and total fares matched a separate calculation with PyArrow.
 See the [local Spark walkthrough](../spark/LOCAL_SMOKE_TEST.md) and
 [pipeline guide](../spark/README.md).
 
@@ -89,46 +87,28 @@ still has blocking issues, Text2BI publishes the best available result with
 `needs_user_review`. The user can download it and start a new targeted revision
 through the chat panel.
 
-## AWS deployment — where does the application run?
+## AWS demo — where does the application run?
 
-**Template architecture; cloud deployment and live smoke tests are pending.**
+GitHub Actions can create all of this, test it and delete it again. See the [AWS guide](../infra/README.md).
 
 ```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontFamily":"Arial, sans-serif","fontSize":"15px","lineColor":"#64748b","edgeLabelBackground":"#ffffff"},"flowchart":{"htmlLabels":false,"curve":"linear","padding":16,"nodeSpacing":30,"rankSpacing":35}}}%%
 flowchart LR
-  USER("Browser") -->|HTTPS| ALB("Application Load Balancer")
-  subgraph TASK["ECS Fargate · one task"]
-    WEB("Frontend container<br/>Nginx · React")
-    BACKEND("Backend container<br/>FastAPI · AI workflow")
-    WEB -->|/api proxy| BACKEND
+  USER("Browser") -->|HTTPS| CF("CloudFront") --> ALB("Load balancer")
+  subgraph NET["Private network"]
+    ALB --> WEB("Website and API<br/>Fargate")
+    WEB -->|jobs| QUEUE[("Valkey queue")]
+    QUEUE --> WORKER("AI worker<br/>Fargate")
+    QUEUE -->|live progress| WEB
+    WEB --> RDS[("RDS PostgreSQL")]
+    WORKER --> RDS
+    GLUE("Spark on Glue<br/>4 machines") --> RDS
   end
-  ALB --> WEB
-  BACKEND --> RDS[("RDS PostgreSQL<br/>Application records · curated tables")]
-  BACKEND --> S3[("S3<br/>Uploads · dataset files · logos")]
-
-  classDef app fill:#eff6ff,stroke:#2563eb,color:#1e3a8a;
-  classDef data fill:#ecfdf5,stroke:#0f766e,color:#134e4a;
-  class USER,ALB,WEB,BACKEND app;
-  class RDS,S3 data;
-  style TASK fill:#f8fafc,stroke:#94a3b8,color:#334155
+  WEB --> S3[("S3 files")]
+  WORKER --> S3
+  S3 -->|taxi trips| GLUE
 ```
 
-Deployment is currently a manual sequence:
-
-1. Prepare the VPC/subnets, HTTPS certificate, and deployment credentials.
-2. Deploy [foundation.yml](../infra/foundation.yml) to create S3, ECR image
-   repositories, and RDS; prepare the Qwen secret in Secrets Manager.
-3. Build the frontend/backend Docker images and push commit-tagged images to ECR.
-4. Deploy [application.yml](../infra/application.yml) with those image URIs,
-   configure DNS, and verify the API and upload → dashboard → HTML flow.
-5. For the batch pipeline, upload Parquet and the Spark script to S3, configure
-   network access, then deploy [spark.yml](../infra/spark.yml) and run Glue manually.
-
-Secrets Manager supplies credentials and CloudWatch collects application logs.
-The Glue job is separate from the Fargate application. Automated scheduling
-and deployment are later steps; creating or pushing a Git commit does not deploy
-these stacks. See the [deployment guide](../infra/README.md) for inputs,
-network prerequisites and limitations.
+The online demo runs on one server instead, without the queue.
 
 ## Agent skills
 
@@ -199,21 +179,20 @@ Dataset manifests, source files, and logos are shared between container tasks
 through S3; local development still uses `backend/uploads`. `DB_HOST`,
 `DB_NAME`, `DB_USERNAME`, and a secret-injected `DB_PASSWORD` connect to RDS.
 The deployed frontend calls the backend through its `/api` proxy on one HTTPS
-origin. See [infra/README.md](../infra/README.md) for the foundation/application
-stacks, deployment order, required inputs, and current limitations. AWS
-deployment and its live smoke tests remain pending a non-root deployment profile.
+origin. See [infra/README.md](../infra/README.md) for the
+stacks, what they cost, and how to remove them.
 
 ## Spark taxi-data pipeline
 
 The [Spark pipeline](../spark/README.md) profiles yellow-taxi Parquet with
 distributed null/stat aggregates, creates daily and pickup-zone serving
 tables, and replaces one year atomically in PostgreSQL. The same script is
-configured for a two-worker Glue 5.1 job in `infra/spark.yml`. The curated
+configured for a four-machine Glue 5.1 job in `infra/app.yml`. The curated
 tables contain hundreds of rows. Use
 `POST /datasets/connect_curated_tlc?table=tlc_daily` to register them using
 server-side PostgreSQL credentials, without reading the raw year into Pandas.
-The [local Spark smoke tests](../spark/LOCAL_SMOKE_TEST.md) pass on synthetic
-Parquet input. Live NYC TLC, PostgreSQL, and Glue validation is still pending.
+The [local Spark smoke tests](../spark/LOCAL_SMOKE_TEST.md) use a tiny made-up file. The results for
+2024 are in [spark/results](../spark/results).
 
 ## Live database assistant
 

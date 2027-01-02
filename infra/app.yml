@@ -1,0 +1,556 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Text2BI as a temporary demo: website, AI worker, job queue, database and a Spark job in their own network.
+  Deleting the stack deletes everything in it, including the data. See infra/README.md before keeping it.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+Parameters:
+  BackendImage:
+    Type: String
+  FrontendImage:
+    Type: String
+  CloudFrontPrefixList:
+    Type: String
+    Default: pl-3b927c52
+    Description: AWS's own list of CloudFront addresses in us-east-1.
+  SparkWorkers:
+    Type: Number
+    Default: 4
+    MinValue: 2
+    MaxValue: 10
+Resources:
+  # ---------------------------------------------------------------- network
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.40.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags: [{Key: Name, Value: !Ref AWS::StackName}]
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref Gateway
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+  InternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref Routes
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Gateway
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.40.0.0/20
+      AvailabilityZone: !Select [0, !GetAZs '']
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.40.16.0/20
+      AvailabilityZone: !Select [1, !GetAZs '']
+  RoutesA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetA
+      RouteTableId: !Ref Routes
+  RoutesB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetB
+      RouteTableId: !Ref Routes
+  # Spark machines have no internet access. They reach storage, secrets and logs through these.
+  StorageEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      RouteTableIds: [!Ref Routes]
+  SecretsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.secretsmanager'
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref SubnetA]
+      SecurityGroupIds: [!Ref EndpointAccess]
+  LogsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.logs'
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref SubnetA]
+      SecurityGroupIds: [!Ref EndpointAccess]
+  BalancerAccess:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        must: [Only CloudFront may connect, so nobody can skip HTTPS]
+    Properties:
+      GroupDescription: Load balancer, reachable only from CloudFront
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, SourcePrefixListId: !Ref CloudFrontPrefixList, Description: CloudFront}
+  AppAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Website and worker, reachable only from the load balancer
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, SourceSecurityGroupId: !Ref BalancerAccess, Description: Load balancer}
+  SparkAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Spark machines
+      VpcId: !Ref Vpc
+  SparkToSpark:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref SparkAccess
+      IpProtocol: tcp
+      FromPort: 0
+      ToPort: 65535
+      SourceSecurityGroupId: !Ref SparkAccess
+      Description: Spark machines exchange data with each other
+  DataAccess:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        must: [Never allow access from outside the network]
+    Properties:
+      GroupDescription: Database and queue
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref AppAccess, Description: App to database}
+        - {IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref SparkAccess, Description: Spark to database}
+        - {IpProtocol: tcp, FromPort: 6379, ToPort: 6379, SourceSecurityGroupId: !Ref AppAccess, Description: App to queue}
+  EndpointAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Private doors to AWS services
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, SourceSecurityGroupId: !Ref AppAccess, Description: App}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, SourceSecurityGroupId: !Ref SparkAccess, Description: Spark}
+  # ---------------------------------------------------------------- data
+  Files:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Uploads and the public taxi files. Temporary by design, so nothing is kept or versioned.
+        must: [Keep public access blocked]
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: temporary, Status: Enabled, ExpirationInDays: 7, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}}
+  FilesPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Files
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt Files.Arn, !Sub '${Files.Arn}/*']
+            Condition:
+              Bool: {aws:SecureTransport: 'false'}
+  DatabaseSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Text2BI demo
+      SubnetIds: [!Ref SubnetA, !Ref SubnetB]
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Temporary by design, so it has no backups and can be deleted.
+        must: [Keep private, Keep encrypted]
+    Properties:
+      Engine: postgres
+      EngineVersion: '16'
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20'
+      StorageType: gp3
+      StorageEncrypted: true
+      PubliclyAccessible: false
+      MultiAZ: false
+      DBName: text2bi
+      MasterUsername: text2bi
+      ManageMasterUserPassword: true
+      DBSubnetGroupName: !Ref DatabaseSubnets
+      VPCSecurityGroups: [!Ref DataAccess]
+      BackupRetentionPeriod: 0
+      DeletionProtection: false
+  QueueSubnets:
+    Type: AWS::ElastiCache::SubnetGroup
+    Properties:
+      Description: Text2BI demo
+      SubnetIds: [!Ref SubnetA, !Ref SubnetB]
+  Queue:
+    Type: AWS::ElastiCache::ReplicationGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Jobs and progress live outside the app, so the website and workers can restart. Valkey speaks the Redis protocol.
+        must: [Keep encrypted in transit, Keep private]
+    Properties:
+      ReplicationGroupDescription: Text2BI jobs and progress
+      Engine: valkey
+      EngineVersion: '8.0'
+      CacheNodeType: cache.t4g.micro
+      NumCacheClusters: 1
+      AutomaticFailoverEnabled: false
+      TransitEncryptionEnabled: true
+      AtRestEncryptionEnabled: true
+      CacheSubnetGroupName: !Ref QueueSubnets
+      SecurityGroupIds: [!Ref DataAccess]
+  AiKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The website and worker run on different machines and both must open the AI keys people save.
+    Properties:
+      Name: !Sub ['text2bi/${AWS::StackName}/${Id}', {Id: !Select [2, !Split ['/', !Ref 'AWS::StackId']]}]
+      Description: Encrypts the AI keys that people save in Text2BI
+      GenerateSecretString: {PasswordLength: 64, ExcludePunctuation: true}
+  # ---------------------------------------------------------------- app
+  Cluster:
+    Type: AWS::ECS::Cluster
+  Logs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub '${AWS::StackName}-app'
+      RetentionInDays: 7
+  StartRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/text2bi-boundary'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: start
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/text2bi-*'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: [!GetAtt Database.MasterUserSecret.SecretArn, !Ref AiKeySecret]
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/text2bi-boundary'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: app
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: [!Sub '${Files.Arn}/datasets/*', !Sub '${Files.Arn}/logos/*']
+              - Effect: Allow
+                Action: [secretsmanager:CreateSecret, secretsmanager:GetSecretValue, secretsmanager:DeleteSecret]
+                Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:text2bi/connectors/*'
+  WebTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub '${AWS::StackName}-web'
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt StartRole.Arn
+      TaskRoleArn: !GetAtt AppRole.Arn
+      ContainerDefinitions:
+        - Name: backend
+          Image: !Ref BackendImage
+          Essential: true
+          Environment:
+            - {Name: DB_HOST, Value: !GetAtt Database.Endpoint.Address}
+            - {Name: REDIS_URL, Value: !Sub 'rediss://${Queue.PrimaryEndPoint.Address}:6379/0'}
+            - {Name: UPLOAD_BUCKET, Value: !Ref Files}
+            - {Name: FRONTEND_ORIGIN, Value: !Sub 'https://${Site.DomainName}'}
+            - {Name: BACKEND_PUBLIC_URL, Value: !Sub 'https://${Site.DomainName}/api'}
+            - {Name: API_ROOT_PATH, Value: /api}
+            - {Name: TRUST_PROXY, Value: 'true'}
+            - {Name: LIVE_CONNECTION_SECRET_PREFIX, Value: text2bi/connectors}
+            - {Name: AWS_DEFAULT_REGION, Value: !Ref AWS::Region}
+          Secrets:
+            - {Name: DB_PASSWORD, ValueFrom: !Sub '${Database.MasterUserSecret.SecretArn}:password::'}
+            - {Name: AI_KEY_ENCRYPTION, ValueFrom: !Ref AiKeySecret}
+          HealthCheck:
+            Command: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+            StartPeriod: 90
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: app
+        - Name: frontend
+          Image: !Ref FrontendImage
+          Essential: true
+          DependsOn: [{ContainerName: backend, Condition: HEALTHY}]
+          PortMappings: [{ContainerPort: 80}]
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: app
+  WorkerTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub '${AWS::StackName}-worker'
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '1024'
+      Memory: '2048'
+      ExecutionRoleArn: !GetAtt StartRole.Arn
+      TaskRoleArn: !GetAtt AppRole.Arn
+      ContainerDefinitions:
+        - Name: worker
+          Image: !Ref BackendImage
+          Command: [python, -m, app.worker]
+          Essential: true
+          Environment:
+            - {Name: DB_HOST, Value: !GetAtt Database.Endpoint.Address}
+            - {Name: REDIS_URL, Value: !Sub 'rediss://${Queue.PrimaryEndPoint.Address}:6379/0'}
+            - {Name: UPLOAD_BUCKET, Value: !Ref Files}
+            - {Name: FRONTEND_ORIGIN, Value: !Sub 'https://${Site.DomainName}'}
+            - {Name: BACKEND_PUBLIC_URL, Value: !Sub 'https://${Site.DomainName}/api'}
+            - {Name: API_ROOT_PATH, Value: /api}
+            - {Name: TRUST_PROXY, Value: 'true'}
+            - {Name: LIVE_CONNECTION_SECRET_PREFIX, Value: text2bi/connectors}
+            - {Name: AWS_DEFAULT_REGION, Value: !Ref AWS::Region}
+          Secrets:
+            - {Name: DB_PASSWORD, ValueFrom: !Sub '${Database.MasterUserSecret.SecretArn}:password::'}
+            - {Name: AI_KEY_ENCRYPTION, ValueFrom: !Ref AiKeySecret}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: app
+  WebService:
+    Type: AWS::ECS::Service
+    DependsOn: [Listener, InternetRoute]
+    Properties:
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      DesiredCount: 1
+      HealthCheckGracePeriodSeconds: 180
+      DeploymentConfiguration:
+        DeploymentCircuitBreaker: {Enable: true, Rollback: true}
+      TaskDefinition: !Ref WebTask
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: [!Ref SubnetA, !Ref SubnetB]
+          SecurityGroups: [!Ref AppAccess]
+      LoadBalancers:
+        - {ContainerName: frontend, ContainerPort: 80, TargetGroupArn: !Ref Targets}
+  WorkerService:
+    Type: AWS::ECS::Service
+    DependsOn: WebService
+    Properties:
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      DesiredCount: 1
+      DeploymentConfiguration:
+        DeploymentCircuitBreaker: {Enable: true, Rollback: true}
+      TaskDefinition: !Ref WorkerTask
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: [!Ref SubnetA, !Ref SubnetB]
+          SecurityGroups: [!Ref AppAccess]
+  Balancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    DependsOn: InternetRoute
+    Properties:
+      Scheme: internet-facing
+      Type: application
+      Subnets: [!Ref SubnetA, !Ref SubnetB]
+      SecurityGroups: [!Ref BalancerAccess]
+      LoadBalancerAttributes:
+        - {Key: routing.http.drop_invalid_header_fields.enabled, Value: 'true'}
+  Targets:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref Vpc
+      Protocol: HTTP
+      Port: 80
+      TargetType: ip
+      HealthCheckPath: /
+      TargetGroupAttributes:
+        - {Key: deregistration_delay.timeout_seconds, Value: '20'}
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Balancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions: [{Type: forward, TargetGroupArn: !Ref Targets}]
+  Site:
+    Type: AWS::CloudFront::Distribution
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Gives the demo an HTTPS address without owning a domain. Traffic behind it stays on the AWS network.
+        must: [Cache nothing, Compress nothing or live progress arrives late]
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Text2BI demo
+        PriceClass: PriceClass_100
+        HttpVersion: http2
+        Origins:
+          - Id: app
+            DomainName: !GetAtt Balancer.DNSName
+            CustomOriginConfig: {OriginProtocolPolicy: http-only, HTTPPort: 80, OriginReadTimeout: 60}
+        DefaultCacheBehavior:
+          TargetOriginId: app
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+          Compress: false
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # managed: CachingDisabled
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # managed: AllViewerExceptHostHeader
+  # ---------------------------------------------------------------- Spark
+  SparkNetwork:
+    Type: AWS::Glue::Connection
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      ConnectionInput:
+        Name: !Sub '${AWS::StackName}-network'
+        ConnectionType: NETWORK
+        PhysicalConnectionRequirements:
+          AvailabilityZone: !GetAtt SubnetA.AvailabilityZone
+          SubnetId: !Ref SubnetA
+          SecurityGroupIdList: [!Ref SparkAccess]
+  SparkRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/text2bi-boundary'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: glue.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: spark
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:ListBucket, s3:GetBucketLocation]
+                Resource: [!GetAtt Files.Arn, !Sub '${Files.Arn}/spark/*']
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !GetAtt Database.MasterUserSecret.SecretArn
+              - Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws-glue/*'
+              - Effect: Allow
+                Action: [ec2:CreateTags, ec2:DeleteTags]
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*'
+              - Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricData
+                  - glue:GetConnection
+                  - glue:GetJob
+                  - glue:GetJobRun
+                  - ec2:DescribeVpcs
+                  - ec2:DescribeSubnets
+                  - ec2:DescribeSecurityGroups
+                  - ec2:DescribeRouteTables
+                  - ec2:DescribeVpcEndpoints
+                  - ec2:DescribeVpcAttribute
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:CreateNetworkInterface
+                  - ec2:DeleteNetworkInterface
+                Resource: '*'
+  SparkJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub '${AWS::StackName}-taxi'
+      Role: !GetAtt SparkRole.Arn
+      GlueVersion: '5.1'
+      WorkerType: G.1X
+      NumberOfWorkers: !Ref SparkWorkers
+      Timeout: 20
+      MaxRetries: 0
+      ExecutionProperty: {MaxConcurrentRuns: 1}
+      Connections: {Connections: [!Ref SparkNetwork]}
+      Command:
+        Name: glueetl
+        PythonVersion: '3'
+        ScriptLocation: !Sub 's3://${Files}/spark/tlc_pipeline.py'
+      DefaultArguments:
+        '--job-language': python
+        '--input': !Sub 's3://${Files}/spark/raw/'
+        '--year': '2024'
+        '--database-secret-arn': !GetAtt Database.MasterUserSecret.SecretArn
+        '--db-host': !GetAtt Database.Endpoint.Address
+Outputs:
+  Url:
+    Value: !Sub 'https://${Site.DomainName}'
+  Bucket:
+    Value: !Ref Files
+  SparkJob:
+    Value: !Ref SparkJob

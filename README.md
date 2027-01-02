@@ -47,7 +47,7 @@ Reviewed against the [OWASP Top 10 (2025)](https://owasp.org/Top10/2025/). This 
 - [User guide](docs/guide.md)
 - [Architecture](docs/architecture.md): data flow, agents, live database, Spark and AWS templates
 - [Development](docs/development.md): local setup, settings, tests and API
-- [AWS deployment](infra/README.md): templates only, not yet tested in the cloud
+- [AWS deployment](infra/README.md): create, test and delete a temporary copy with GitHub Actions
 
 ## License
 

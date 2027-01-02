@@ -1,0 +1,25 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private container image storage for the Text2BI demo.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+Resources:
+  Backend:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: text2bi-backend
+      EmptyOnDelete: true
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+  Frontend:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: text2bi-frontend
+      EmptyOnDelete: true
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: {ScanOnPush: true}
+Outputs:
+  BackendUri:
+    Value: !GetAtt Backend.RepositoryUri
+  FrontendUri:
+    Value: !GetAtt Frontend.RepositoryUri

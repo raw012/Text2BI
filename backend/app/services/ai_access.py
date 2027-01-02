@@ -1,5 +1,7 @@
 """Which AI account a request uses: the person's own key, the site's shared key, or none."""
 
+import base64
+import hashlib
 import logging
 import os
 import re
@@ -61,6 +63,8 @@ notes: ContextVar[list[str] | None] = ContextVar("ai_notes", default=None)
 
 def _cipher() -> Fernet:
     """The encryption key lives in a file only this account can read, outside the database."""
+    if settings.ai_key_encryption:
+        return Fernet(base64.urlsafe_b64encode(hashlib.sha256(settings.ai_key_encryption.encode()).digest()))
     path = Path(settings.ai_key_file)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
