@@ -2,7 +2,9 @@
 
 Upload a CSV or Excel file, describe what you want to know, and get an interactive dashboard you can edit by chatting.
 
-**[Try it online →](https://text2bi.buildbyray.dev)** Create an account and start with the sample data. Demo data is deleted after 7 days, so don't upload anything private. The online demo is an earlier version without the one-page answer shown below.
+**[Try it online →](https://text2bi.buildbyray.dev)**
+
+Sign up and explore the sample data, or upload your own file. Other users can't see your data, and it is deleted after 7 days. Column names and a few sample values are sent to the AI provider, so leave out personal or confidential information.
 
 ![Dashboard answering where a New York taxi fleet should send its cars](docs/taxi-dashboard.png)
 
@@ -11,6 +13,8 @@ Upload a CSV or Excel file, describe what you want to know, and get an interacti
 Spark first reduced 1.4 billion public taxi trips (2011–2024) to a table of 21,501 rows on AWS. Text2BI then made this page from that table.
 The AI chose which columns to use and wrote the headings; every number was calculated from the data. "Per hour" means an hour with a passenger, because
 the data doesn't record waiting or driving empty.
+
+**Try the real page:** open [taxi-dashboard.html](docs/taxi-dashboard.html), click **Download raw file** and open it in your browser. Change the year, the year to compare with, or the day, and every chart updates. It works offline.
 
 ## What it does
 
